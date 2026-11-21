@@ -25,7 +25,9 @@
  * readings (CPU, memory, GPU) when a host sends them.
  *
  * Common URL params: scene, fps (default 24), chat (full | glass | off), menu (0 hides the
- * scene menu). A host that sits behind other
+ * scene menu), inset (what a taskbar covers, which the menu keeps clear of). The page posts its
+ * news to a host through window.webkit.messageHandlers.wallpaper (wallpaper.py on Linux) or
+ * window.wallpaperHost (on Windows), both postMessage(json). A host that sits behind other
  * windows can relay the pointer through window.wallpaperInput(x, y, active, clicked), and
  * system readings through window.wallpaperStats(data) (see wallpaper.py's Stats). While
  * windows cover most of the screen it can slow the scene with window.wallpaperThrottle(fps),
@@ -81,9 +83,12 @@
     return v.length === 3 && v.every(Number.isFinite) && v[2] > 0 ? { x: v[0], y: v[1], dist: v[2] } : null;
   })();
 
-  /** A message to the host: wallpaper.py, or a page that holds this one in a frame (dev/screens.html). */
+  /**
+   * A message to the host: wallpaper.py (window.webkit.messageHandlers.wallpaper on Linux,
+   * window.wallpaperHost on Windows), or a page that holds this one in a frame (dev/screens.html).
+   */
   function post(message) {
-    const host = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.wallpaper;
+    const host = (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.wallpaper) || window.wallpaperHost;
     if (host) host.postMessage(JSON.stringify(message));
     else if (window.parent !== window) window.parent.postMessage(message, "*");
   }

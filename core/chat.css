@@ -1,7 +1,8 @@
 /*
  * The chat box: a liquid-glass panel centred on the pond.
  * Layers (?chat=): full — glass + controls (browser); glass — only the panel (the wallpaper
- * puts native GTK controls on top); off — nothing. The blur itself is drawn by koi.js.
+ * puts its own controls on top); controls — only the controls, filling a window laid over the
+ * panel (chat.html, on Windows); off — nothing. The blur itself is drawn by koi.js.
  */
 :root {
   --chat-w: 640px;
@@ -76,6 +77,12 @@
 [data-chat="glass"] #chat > *,
 [data-chat="off"] #chat {
   visibility: hidden;
+}
+
+/* The window is the panel; a clear rim keeps the controls where they sit on the glass. */
+[data-chat="controls"] #chat {
+  width: 100%;
+  border: 1px solid transparent;
 }
 
 #chat textarea {

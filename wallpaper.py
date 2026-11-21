@@ -34,23 +34,35 @@ pixels per mm (from EDID, or --size), so glyphs and animals are the same size on
 every monitor; where two monitors running the same scene touch, koi swim across.
 Linked monitors share one count: the group keeps --koi per monitor in all, spread
 by area, and koi migrate (or rise and sink) to keep each monitor near its share.
+
+On Windows this starts wallpaper_win.py instead (WebView2), with the same options.
+What the two share (options, settings, the layout and links) is in wallpaper_common.py.
 """
 import argparse
 import ctypes
 import ctypes.util
 import json
-import math
 import pathlib
 import shutil
 import signal
-import subprocess
 import sys
 import threading
 import time
 from urllib.parse import quote, urlencode
 
-import cairo
-import gi
+from wallpaper_common import (
+    CHAT_H, CHAT_W, CLOCK_THEMED, COVERAGE_MS, HERE, MENU_KEYS, NO_CHAT, POLL_MS, RECONCILE_MS,
+    RELOWER_S, SCENES, Layout, Page, add_options, covered, doors, eyes, install_flags, light_chat,
+    load_settings, nvidia_gpu, page_query, px_per_mm, remembered, save_settings, scenes_for,
+)
+
+if sys.platform == "win32" and __name__ == "__main__":
+    from wallpaper_win import main
+
+    sys.exit(main())
+
+import cairo  # noqa: E402
+import gi  # noqa: E402
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
@@ -60,32 +72,7 @@ except ValueError:
     gi.require_version("WebKit2", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, WebKit2  # noqa: E402
 
-HERE = pathlib.Path(__file__).resolve().parent
 AUTOSTART = pathlib.Path.home() / ".config/autostart/ascii-koi.desktop"
-SETTINGS = pathlib.Path.home() / ".config/ascii-koi/settings.json"
-POLL_MS = 40
-RELOWER_S = 5
-# Must match --chat-w / --chat-h in core/chat.css.
-CHAT_W, CHAT_H = 640, 136
-# Every scenes/<name>.js is a scene.
-SCENES = sorted(p.stem for p in (HERE / "scenes").glob("*.js"))
-# Scenes whose look follows the clock (they call setTheme by hour); the chat controls
-# follow the same hours. Everything else is dark.
-CLOCK_THEMED = {"koi", "cats", "cat", "shore", "ocean"}
-# Scenes without a chat box (they return chat: false).
-NO_CHAT = {"delta", "cats", "ocean", "tank", "fireflies", "microduck", "plants"}
-# What the page's scene menu sets (core/menu.js); remembered per monitor.
-MENU_KEYS = {"scene", "view", "species", "env"}
-# A monitor this much covered by windows pauses its scene; this much slows it to SLOW_FPS.
-COVERED_PAUSE, COVERED_SLOW, SLOW_FPS = 0.95, 0.7, 5
-COVERAGE_MS = 500
-# Monitor edges this close (px) count as touching.
-EDGE_SLACK = 2
-OPPOSITE = {"l": "r", "r": "l", "t": "b", "b": "t"}
-# Pixels per mm outside this range is a made-up EDID size (projectors and some TVs send one).
-PXMM_RANGE = (1.2, 10)
-# How often linked monitors' animal counts are checked against their group's total.
-RECONCILE_MS = 1000
 
 
 class XPointer:
@@ -269,34 +256,6 @@ class Coverage:
                 windows.append((rect, self.fullscreen in states or self.maximized <= states))
         return windows
 
-    @staticmethod
-    def fraction(windows, area):
-        """How much of area (x0, y0, x1, y1) the windows cover, 0 to 1."""
-        ax0, ay0, ax1, ay1 = area
-        for (x0, y0, x1, y1), fills in windows:
-            if fills and ax0 <= (x0 + x1) / 2 < ax1 and ay0 <= (y0 + y1) / 2 < ay1:
-                return 1.0
-        rects = [rect for rect, _ in windows]
-        clipped = [
-            (max(x0, ax0), max(y0, ay0), min(x1, ax1), min(y1, ay1)) for x0, y0, x1, y1 in rects
-        ]
-        clipped = [r for r in clipped if r[0] < r[2] and r[1] < r[3]]
-        if not clipped:
-            return 0.0
-        # Sweep across the distinct x edges; in each strip, merge the covered y spans.
-        xs = sorted({x for r in clipped for x in (r[0], r[2])})
-        covered = 0
-        for xa, xb in zip(xs, xs[1:]):
-            spans = sorted((r[1], r[3]) for r in clipped if r[0] <= xa and r[2] >= xb)
-            length, end = 0, None
-            for y0, y1 in spans:
-                if end is None or y0 >= end:
-                    length, end = length + y1 - y0, y1
-                elif y1 > end:
-                    length, end = length + y1 - end, y1
-            covered += (xb - xa) * length
-        return covered / ((ax1 - ax0) * (ay1 - ay0))
-
 
 class ClaudePaster:
     """Pastes the prompt into Claude once its browser tab is the focused window.
@@ -406,7 +365,6 @@ class Stats:
     """
 
     INTERVAL_S = 1.0
-    GPU_QUERY = "name,utilization.gpu,temperature.gpu,memory.used,memory.total,power.draw"
 
     def __init__(self):
         self.latest = None
@@ -450,29 +408,6 @@ class Stats:
         ]
         return usage[0], usage[1:]
 
-    def _gpu(self):
-        if not self._nvidia_smi:
-            return None
-        out = subprocess.run(
-            [self._nvidia_smi, f"--query-gpu={self.GPU_QUERY}", "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=3,
-        ).stdout.splitlines()
-        if not out:
-            return None
-        name, *values = [v.strip() for v in out[0].split(",")]
-
-        def num(v):
-            try:
-                return float(v)
-            except ValueError:
-                return None
-
-        util, temp, used, total, power = (num(v) for v in values)
-        return {
-            "name": name, "util": util or 0.0, "temp": temp,
-            "memUsed": (used or 0) / 1024, "memTotal": (total or 1) / 1024, "power": power,
-        }
-
     def _sample(self):
         total, cores = self._cpu()
         temp = None
@@ -488,7 +423,7 @@ class Stats:
         return {
             "cpu": {"total": total, "cores": cores, "temp": temp},
             "mem": {"used": (mem["MemTotal"] - mem["MemAvailable"]) / 2**20, "total": mem["MemTotal"] / 2**20},
-            "gpu": self._gpu(),
+            "gpu": nvidia_gpu(self._nvidia_smi),
             "load": [float(x) for x in pathlib.Path("/proc/loadavg").read_text().split()[:3]],
             "uptime": float(pathlib.Path("/proc/uptime").read_text().split()[0]),
         }
@@ -521,135 +456,19 @@ def run_js(view, script):
         view.run_javascript(script, None, None, None)
 
 
-def px_per_mm(monitor, size=None):
+def monitor_pxmm(monitor, size=None):
     """The monitor's logical px per mm, from its EDID size or size=(w, h) mm; None if unknown."""
     g = monitor.get_geometry()
-    w_mm, h_mm = size or (monitor.get_width_mm(), monitor.get_height_mm())
-    if w_mm <= 0 or h_mm <= 0:
-        return None
-    # Along the diagonal, so it doesn't matter whether a rotated monitor swaps its mm.
-    pxmm = math.hypot(g.width, g.height) / math.hypot(w_mm, h_mm)
-    return pxmm if PXMM_RANGE[0] <= pxmm <= PXMM_RANGE[1] else None
+    return px_per_mm(g.width, g.height, size or (monitor.get_width_mm(), monitor.get_height_mm()))
 
 
-def doors(rects):
-    """Where monitors (x, y, w, h) touch: for each, a list of (side, other, start, end), side
-    being l / r / t / b and start..end the shared stretch along that edge in its own px."""
-    found = [[] for _ in rects]
-    for i, (ax, ay, aw, ah) in enumerate(rects):
-        for j, (bx, by, bw, bh) in enumerate(rects):
-            if i == j:
-                continue
-            across = max(ay, by), min(ay + ah, by + bh)
-            down = max(ax, bx), min(ax + aw, bx + bw)
-            for side, touches, (lo, hi), origin in (
-                ("r", abs(ax + aw - bx) <= EDGE_SLACK, across, ay),
-                ("l", abs(bx + bw - ax) <= EDGE_SLACK, across, ay),
-                ("b", abs(ay + ah - by) <= EDGE_SLACK, down, ax),
-                ("t", abs(by + bh - ay) <= EDGE_SLACK, down, ax),
-            ):
-                if touches and hi > lo:
-                    found[i].append((side, j, lo - origin, hi - origin))
-    return found
-
-
-def components(found):
-    """The monitors joined by touching edges (doors() lists), as lists of indices."""
-    seen, groups = set(), []
-    for start in range(len(found)):
-        if start in seen:
-            continue
-        group, todo = [], [start]
-        seen.add(start)
-        while todo:
-            i = todo.pop()
-            group.append(i)
-            for _side, j, _start, _end in found[i]:
-                if j not in seen:
-                    seen.add(j)
-                    todo.append(j)
-        groups.append(group)
-    return groups
-
-
-def placement(rects, pxmm, group):
-    """Where each monitor in a group of touching ones stands on the desk, as (x, y) of its top
-    left in mm: the first as laid out, each next one butted against a placed neighbour, lined
-    up at the middle of the edge they share (the layout only says which edges touch, and
-    monitors of different px per mm can't line up all along one). None if a size is unknown."""
-    if not all(pxmm[i] for i in group):
-        return None
-    found = doors(rects)
-    first = group[0]
-    at = {first: (rects[first][0] / pxmm[first], rects[first][1] / pxmm[first])}
-    todo = [first]
-    while todo:
-        i = todo.pop(0)
-        (ux, uy), p = at[i], pxmm[i]
-        for side, j, start, end in found[i]:
-            if j in at:
-                continue
-            q, (x, y, w, h) = pxmm[j], rects[j]
-            mid = (start + end) / 2
-            if side in "lr":
-                vx = ux + rects[i][2] / p if side == "r" else ux - w / q
-                vy = uy + mid / p - (rects[i][1] + mid - y) / q
-            else:
-                vy = uy + rects[i][3] / p if side == "b" else uy - h / q
-                vx = ux + mid / p - (rects[i][0] + mid - x) / q
-            at[j] = (vx, vy)
-            todo.append(j)
-    return at
-
-
-def eyes(rects, pxmm):
-    """Where the viewer stands for each monitor (x, y, dist) in its own px, so 3D scenes on
-    monitors that touch share one perspective: in front of the middle of them all (on the desk,
-    see placement()); None for a monitor on its own (it keeps its own centre)."""
-    found = [None] * len(rects)
-    for group in components(doors(rects)):
-        if len(group) < 2:
-            continue
-        at = placement(rects, pxmm, group)
-        if at:
-            boxes = {i: (*at[i], at[i][0] + rects[i][2] / pxmm[i], at[i][1] + rects[i][3] / pxmm[i]) for i in group}
-            scale = {i: pxmm[i] for i in group}
-        else:
-            boxes = {i: (x, y, x + w, y + h) for i, (x, y, w, h) in ((i, rects[i]) for i in group)}
-            scale = {i: 1 for i in group}
-        x0, y0 = min(b[0] for b in boxes.values()), min(b[1] for b in boxes.values())
-        x1, y1 = max(b[2] for b in boxes.values()), max(b[3] for b in boxes.values())
-        cx, cy, span = (x0 + x1) / 2, (y0 + y1) / 2, max(x1 - x0, y1 - y0)
-        # A single monitor's eye is 2.5 times its long side back; here the whole span's.
-        for i in group:
-            k = scale[i]
-            found[i] = ((cx - boxes[i][0]) * k, (cy - boxes[i][1]) * k, 2.5 * span * k)
-    return found
-
-
-def through(side, x, y, here, there, door_here, door_there):
-    """(x, y) past pond `here`'s `side` in the other's px, the two butted together at the
-    middle of the door (see placement()): what is 1 mm past this edge is 1 mm inside that one."""
-    k = there.pxmm / here.pxmm if here.pxmm and there.pxmm else 1
-    g, t = here.geometry, there.geometry
-    past = {"l": -x, "r": x - g.width, "t": -y, "b": y - g.height}[side] * k
-    along = (door_there[0] + door_there[1]) / 2 + ((y if side in "lr" else x) - (door_here[0] + door_here[1]) / 2) * k
-    return {"l": (t.width - past, along), "r": (past, along), "t": (along, t.height - past), "b": (along, past)}[side]
-
-
-class Pond:
+class Pond(Page):
     """One desktop-type window covering a monitor."""
 
     def __init__(self, monitor, uri, on_message=None):
-        self.geometry = monitor.get_geometry()
+        super().__init__(monitor.get_geometry())
         self.scale = monitor.get_scale_factor()
         self.view = make_view(uri, on_message)
-        self.sent = None
-        self.throttled = None
-        # px per mm, if known (the share of a linked group's animals goes by area in mm²).
-        self.pxmm = None
-        self.reset()
-        self.on_change = None
         # A reloaded page (the scene menu switches scenes that way) starts at full speed again.
         self.view.connect("load-changed", self.on_load)
 
@@ -677,181 +496,20 @@ class Pond:
 
     def on_load(self, _view, event):
         if event == WebKit2.LoadEvent.COMMITTED:
-            self.throttled = None
-            self.reset()
-            if self.on_change:
-                self.on_change()
+            self.reloaded()
 
-    def reset(self):
-        """Forget the page: until the new one says it is up, it has no doors and no count."""
-        # The scene, whether it takes arrivals, the options that must match a neighbour's
-        # (its link key), the sides doors may open on, its animals per monitor by kind, and how
-        # many of each it holds now.
-        self.scene, self.linkable, self.key, self.sides = None, False, "", ""
-        self.population, self.count = {}, None
-        self.doors_sent = None
-
-    @staticmethod
-    def kinds(value, least):
-        """{kind: n} from the page, keeping whole numbers of at least `least`."""
-        if not isinstance(value, dict):
-            return {}
-        return {str(k): n for k, n in value.items() if isinstance(n, int) and not isinstance(n, bool) and n >= least}
-
-    def hear(self, values):
-        """The page's own news: it is up, its link terms changed, or its count did."""
-        if "ready" in values:
-            self.scene, self.linkable = values["ready"], bool(values.get("links"))
-        if "key" in values:
-            self.key = str(values["key"])
-        if "sides" in values:
-            self.sides = "".join(c for c in str(values["sides"]) if c in OPPOSITE)
-        if "population" in values:
-            self.population = self.kinds(values["population"], 1)
-        if isinstance(values.get("count"), dict):
-            self.count = self.kinds(values["count"], 0)
-        if self.on_change:
-            self.on_change()
-
-    def area(self):
-        g = self.geometry
-        return g.width * g.height / (self.pxmm ** 2 if self.pxmm else 1)
-
-    def populate(self, n, kind):
-        run_js(self.view, f"window.wallpaperPopulate && wallpaperPopulate({n}, {json.dumps(kind)})")
-
-    def set_doors(self, open_doors, share):
-        script = f"window.wallpaperLinks && wallpaperLinks({json.dumps(open_doors)}, {json.dumps(share)})"
-        if script != self.doors_sent:
-            self.doors_sent = script
-            run_js(self.view, script)
-
-    def arrive(self, side, x, y, data):
-        run_js(self.view, f"window.wallpaperArrive && wallpaperArrive({json.dumps(side)}, {x:.1f}, {y:.1f}, {json.dumps(data)})")
+    def run_js(self, script):
+        run_js(self.view, script)
 
     def screen_area(self):
         """The monitor in screen pixels, as (x0, y0, x1, y1)."""
         g, s = self.geometry, self.scale
         return g.x * s, g.y * s, (g.x + g.width) * s, (g.y + g.height) * s
 
-    def throttle(self, covered):
-        """Slow or pause the scene while windows cover this much (0 to 1) of the monitor."""
-        fps = 0 if covered >= COVERED_PAUSE else SLOW_FPS if covered >= COVERED_SLOW else None
-        if fps == self.throttled:
-            return
-        self.throttled = fps
-        run_js(self.view, f"window.wallpaperThrottle && wallpaperThrottle({'null' if fps is None else fps})")
-
     def relay(self, x, y, over_desktop, clicked):
         g = self.geometry
         x, y = x / self.scale - g.x, y / self.scale - g.y
-        active = over_desktop and 0 <= x < g.width and 0 <= y < g.height
-        state = (round(x), round(y), active) if active else None
-        if state == self.sent and not (clicked and active):
-            return
-        self.sent = state
-        flag = lambda b: "true" if b else "false"  # noqa: E731
-        run_js(self.view, f"window.wallpaperInput && wallpaperInput({x:.0f}, {y:.0f}, {flag(active)}, {flag(clicked and active)})")
-
-
-class Layout:
-    """Joins the monitors' scenes where their edges touch, so an animal can swim from one to the next."""
-
-    def __init__(self, ponds, enabled=True):
-        self.ponds = ponds
-        rects = [(p.geometry.x, p.geometry.y, p.geometry.width, p.geometry.height) for p in ponds]
-        self.doors = doors(rects) if enabled else [[] for _ in ponds]
-        for pond in ponds:
-            pond.on_change = self.update
-
-    def linked(self, i, j):
-        a, b = self.ponds[i], self.ponds[j]
-        return a.linkable and b.linkable and a.scene == b.scene and a.key == b.key
-
-    def open_doors(self, i):
-        """Pond i's doors that are open: to a neighbour with the same scene and look, on a
-        side both allow (a side view's sea has no door in its floor)."""
-        return [
-            (side, j, start, end) for side, j, start, end in self.doors[i]
-            if self.linked(i, j) and side in self.ponds[i].sides and OPPOSITE[side] in self.ponds[j].sides
-        ]
-
-    def groups(self):
-        """The ponds joined by open doors, as lists of indices."""
-        return components([self.open_doors(i) for i in range(len(self.ponds))])
-
-    def shares(self):
-        """How many animals of each kind each counted pond should hold: its group's total (each
-        member's population added up), split by area; in mm² only when every member's size is
-        known."""
-        shares = {}
-        for group in self.groups():
-            members = [self.ponds[i] for i in group]
-            if not all(p.population for p in members):
-                continue
-            known = all(p.pxmm for p in members)
-            areas = [p.area() if known else p.geometry.width * p.geometry.height for p in members]
-            kinds = {k for p in members for k in p.population}
-            totals = {k: sum(p.population.get(k, 0) for p in members) for k in kinds}
-            for i, a in zip(group, areas):
-                shares[i] = {k: n * a / sum(areas) for k, n in totals.items()}
-        return shares
-
-    def update(self):
-        """Open each page's doors to the neighbours with the same scene and look, and shut the rest;
-        each door says how far over its share the neighbour is, by kind."""
-        shares = self.shares()
-
-        def surplus(j):
-            count = self.ponds[j].count
-            if count is None or j not in shares:
-                return None
-            return {k: round(count.get(k, 0) - share, 3) for k, share in shares[j].items()}
-
-        for i, pond in enumerate(self.ponds):
-            pond.set_doors([
-                {"side": side, "from": start, "to": end, "surplus": surplus(j)}
-                for side, j, start, end in self.open_doors(i)
-            ], None if i not in shares else {k: round(v, 3) for k, v in shares[i].items()})
-
-    def reconcile(self):
-        """A group short of its total of a kind (or over) gets as many more (or fewer), one at a
-        time on whichever pond is then furthest from its share; animals migrating between ponds
-        see to the rest."""
-        shares = self.shares()
-        for group in self.groups():
-            if any(i not in shares or self.ponds[i].count is None for i in group):
-                continue
-            for kind in shares[group[0]]:
-                total = sum(self.ponds[i].population.get(kind, 0) for i in group)
-                have = sum(self.ponds[i].count.get(kind, 0) for i in group)
-                step = -1 if have > total else 1
-                for _ in range(abs(have - total)):
-                    gap = {i: self.ponds[i].count.get(kind, 0) - shares[i][kind] for i in group}
-                    pond = self.ponds[(max if step < 0 else min)(group, key=gap.get)]
-                    pond.populate(step, kind)
-                    pond.count[kind] = pond.count.get(kind, 0) + step  # until the page reports back
-        self.update()
-        return True
-
-    def hand_off(self, i, side, x, y, data):
-        """Pass what left pond i through `side` at its (x, y) to the neighbour there."""
-        along = y if side in "lr" else x
-        for door_side, j, start, end in self.open_doors(i):
-            if door_side == side and start <= along <= end:
-                back = next((s, e) for d, k, s, e in self.doors[j] if d == OPPOSITE[side] and k == i)
-                tx, ty = through(side, x, y, self.ponds[i], self.ponds[j], (start, end), back)
-                self.ponds[j].arrive(OPPOSITE[side], tx, ty, data)
-                # Until both pages report back, so the next door decision sees it moved.
-                kind = str(data.get("kind", "all")) if isinstance(data, dict) else "all"
-                for k, step in ((i, -1), (j, 1)):
-                    count = self.ponds[k].count
-                    if count is not None:
-                        count[kind] = count.get(kind, 0) + step
-                self.update()
-                return
-        # The door shut on the way (the neighbour switched scenes): send it back.
-        self.ponds[i].arrive(side, x, y, data)
+        self.input(x, y, over_desktop and 0 <= x < g.width and 0 <= y < g.height, clicked)
 
 
 class ChatOverlay:
@@ -1012,7 +670,7 @@ class ChatOverlay:
         """Dark text while the koi pond is milk-white (same hours as scenes/koi.js)."""
         hour = self.current_hour()
         context = self.win.get_style_context()
-        if self.clock_theme and 8.5 <= hour < 18:
+        if self.clock_theme and light_chat(hour):
             context.add_class("light")
         else:
             context.remove_class("light")
@@ -1060,37 +718,13 @@ class ChatOverlay:
         return False
 
 
-def load_settings():
-    try:
-        return json.loads(SETTINGS.read_text())
-    except (OSError, ValueError):
-        return {}
-
-
-def save_settings(values):
-    SETTINGS.parent.mkdir(parents=True, exist_ok=True)
-    SETTINGS.write_text(json.dumps({**load_settings(), **values}))
-
-
 def install(args):
-    # Without --scene, each monitor starts on what was last picked from the scene menu.
-    flags = f"--koi {args.koi} --pads {args.pads} --fps {args.fps} --ai {args.ai}"
-    if args.scene:
-        flags = f"--scene {','.join(args.scene)} " + flags
-    if args.no_chat:
-        flags += " --no-chat"
-    if args.monitor is not None:
-        flags += f" --monitor {args.monitor}"
-    if args.size:
-        flags += " --size " + ",".join(f"{i}:{w:g}x{h:g}" for i, (w, h) in args.size.items())
-    if args.no_link:
-        flags += " --no-link"
     AUTOSTART.parent.mkdir(parents=True, exist_ok=True)
     AUTOSTART.write_text(
         "[Desktop Entry]\n"
         "Type=Application\n"
         "Name=ASCII Wallpaper\n"
-        f"Exec={sys.executable} {HERE / 'wallpaper.py'} {flags}\n"
+        f"Exec={sys.executable} {HERE / 'wallpaper.py'} {install_flags(args)}\n"
         "X-GNOME-Autostart-enabled=true\n"
     )
     print(f"Installed {AUTOSTART}")
@@ -1098,70 +732,16 @@ def install(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-
-    def scene_list(value):
-        names = [n.strip() for n in value.split(",") if n.strip()]
-        unknown = [n for n in names if n not in SCENES]
-        if not names or unknown:
-            raise argparse.ArgumentTypeError(f"choose from: {', '.join(SCENES)}")
-        return names
-
-    def size_list(value):
-        sizes = {}
-        for item in value.split(","):
-            try:
-                index, dims = item.split(":")
-                w, h = dims.lower().split("x")
-                sizes[int(index)] = (float(w), float(h))
-            except ValueError:
-                raise argparse.ArgumentTypeError("use MONITOR:WIDTHxHEIGHT in mm, e.g. 1:597x336") from None
-        return sizes
-
-    parser.add_argument("--scene", type=scene_list,
-                        help=f"scene, or a comma list (one per monitor): {', '.join(SCENES)} "
-                        "(default: the last one picked from the scene menu, else koi)")
-    parser.add_argument("--koi", type=int, default=7, help="number of koi (default 7)")
-    parser.add_argument("--pads", type=int, default=5, help="number of lily pads (default 5)")
-    parser.add_argument("--cats", type=int, default=3, help="number of cats in the cats and shore scenes (default 3)")
-    parser.add_argument("--ducks", type=int, default=4, help="number of microducks (default 4)")
-    parser.add_argument("--env", choices=["room", "roof", "garden"],
-                        help="cats scene environment: room, roof, garden (default room)")
-    parser.add_argument("--view", choices=["top", "side"], help="ocean: look down from above or through the water")
-    parser.add_argument("--species", choices=["mix", "manta", "whale"], help="ocean: which animals (default mix)")
-    parser.add_argument("--fps", type=int, default=24, help="frame cap; lower saves CPU (default 24)")
-    parser.add_argument("--monitor", type=int, help="only this monitor index")
-    parser.add_argument("--size", type=size_list,
-                        help="screen size in mm for monitors that report none or a wrong one, e.g. 1:597x336,0:531x299")
-    parser.add_argument("--no-link", action="store_true", help="keep each monitor's scene to itself")
-    parser.add_argument("--hour", type=float, help="pin the time of day (0-24) instead of following the clock")
-    parser.add_argument("--cycle", type=float, help="run a whole day in this many seconds (preview)")
-    parser.add_argument("--ai", choices=["claude", "chatgpt"], default="claude", help="chat box default (default claude)")
-    parser.add_argument("--no-chat", action="store_true", help="hide the chat box")
-    parser.add_argument("--window", action="store_true", help="show in a normal window instead")
-    parser.add_argument("--install", action="store_true", help="add a login autostart entry and exit")
+    add_options(parser)
     args = parser.parse_args()
 
     if args.install:
         install(args)
         return
 
-    query = {"koi": args.koi, "pads": args.pads, "cats": args.cats, "ducks": args.ducks, "fps": args.fps, "ai": args.ai}
-    if args.env:
-        query["env"] = args.env
-    if args.hour is not None:
-        query["hour"] = args.hour
-    if args.cycle:
-        query["cycle"] = args.cycle
-    if args.view:
-        query["view"] = args.view
-    if args.species:
-        query["species"] = args.species
-
+    query = page_query(args)
     # What the scene menu last picked on each monitor; flags given on the command line win.
     picked = load_settings().get("menu", {})
-
-    def choice(key):
-        return {k: v for k, v in picked.get(key, {}).items() if k in MENU_KEYS and getattr(args, k, None) is None}
 
     def page(scene, chat, extra=None):
         chat = "off" if args.no_chat else chat
@@ -1184,16 +764,13 @@ def main():
         chat_on = [display.get_monitor(i) == primary for i in indices]
         if not any(chat_on):
             chat_on[0] = True
-        extras = [choice(str(i)) for i in indices]
-        if args.scene:
-            scenes = [args.scene[n % len(args.scene)] for n in range(len(indices))]
-        else:
-            scenes = [extra.get("scene") if extra.get("scene") in SCENES else "koi" for extra in extras]
+        extras = [remembered(picked, i, args) for i in indices]
+        scenes = scenes_for(args, extras)
         n = chat_on.index(True)
         overlay = None
 
         # Pixels per mm, so every monitor draws at the same physical size.
-        pxmm = [px_per_mm(display.get_monitor(i), (args.size or {}).get(i)) for i in indices]
+        pxmm = [monitor_pxmm(display.get_monitor(i), (args.size or {}).get(i)) for i in indices]
         if any(pxmm) and not all(pxmm):
             for i, v in zip(indices, pxmm):
                 if not v:
@@ -1202,12 +779,12 @@ def main():
         for extra, v in zip(extras, pxmm):
             if v:
                 extra["pxmm"] = f"{v:.3f}"
+        rects = []
+        for i in indices:
+            g = display.get_monitor(i).get_geometry()
+            rects.append((g.x, g.y, g.width, g.height))
         # One perspective for monitors that touch, so a 3D body is drawn alike on both sides.
         if not args.no_link:
-            rects = []
-            for i in indices:
-                g = display.get_monitor(i).get_geometry()
-                rects.append((g.x, g.y, g.width, g.height))
             for extra, eye in zip(extras, eyes(rects, pxmm)):
                 if eye:
                     extra["eye"] = ",".join(f"{v:.1f}" for v in eye)
@@ -1233,16 +810,8 @@ def main():
             """What pond k's page posts: news of its own (up, link terms, count), an animal leaving
             through a door, or a menu pick."""
             def received(values):
-                if values.keys() & {"ready", "key", "sides", "population", "count"}:
-                    ponds[k].hear(values)
-                    return
-                handoff = values.get("handoff")
-                if isinstance(handoff, dict):
-                    side, x, y = handoff.get("side"), handoff.get("x"), handoff.get("y")
-                    if side in OPPOSITE and isinstance(x, (int, float)) and isinstance(y, (int, float)):
-                        layout.hand_off(k, side, x, y, handoff.get("data"))
-                    return
-                menu(values)
+                if not layout.receive(k, values):
+                    menu(values)
             return received
 
         ponds = [
@@ -1251,7 +820,7 @@ def main():
         ]
         for pond, v in zip(ponds, pxmm):
             pond.pxmm = v
-        layout = Layout(ponds, not args.no_link)
+        layout = Layout(ponds, [[] for _ in ponds] if args.no_link else doors(rects))
         GLib.timeout_add(RECONCILE_MS, layout.reconcile)
         views = [pond.view for pond in ponds]
         show_chat(scenes[n])
@@ -1283,7 +852,7 @@ def main():
         def throttle():
             windows = coverage.windows()
             for pond in ponds:
-                pond.throttle(Coverage.fraction(windows, pond.screen_area()))
+                pond.throttle(covered(windows, pond.screen_area()))
             return True
 
         GLib.timeout_add(COVERAGE_MS, throttle)

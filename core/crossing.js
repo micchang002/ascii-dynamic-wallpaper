@@ -1,6 +1,6 @@
 /**
  * A scene's half of animals swimming from one monitor to the next (core/app.js has the
- * protocol, wallpaper.py's Layout the host's half). It knows the doors, which side may send
+ * protocol, wallpaper_common.py's Layout the host's half). It knows the doors, which side may send
  * (the fuller one, against each pond's share), which animal goes when this pond is over its
  * share, and the hand-off itself. While an animal crosses there is a copy on each side: the
  * one leaving swims on until it is out of sight, the one arriving until it is all in. Both

@@ -3,10 +3,12 @@
  * ChatGPT takes the prompt in the link. Claude warns about any prefilled link (a guard
  * against malicious links), so for Claude the prompt is copied and you paste it in.
  *
- * ?chat=full|glass|off picks which part this page draws (see chat.css); the scene picks
- * the light or dark look. ?ai=claude|chatgpt
- * sets the default; the last choice is remembered. In the wallpaper the controls are native
- * GTK widgets in wallpaper.py, which mirror this behaviour.
+ * ?chat=full|glass|controls|off picks which part this page draws (see chat.css); the scene
+ * picks the light or dark look. ?ai=claude|chatgpt sets the default; the last choice is
+ * remembered. In the wallpaper the controls sit in a window of their own above the desktop
+ * icons, over the glass the page draws: native GTK widgets on Linux, which mirror this
+ * behaviour, and chat.html (?chat=controls) on Windows. With a host (wallpaper.py), the prompt
+ * and the choice go to it: it opens the site, pastes into Claude, and remembers the choice.
  */
 (() => {
   "use strict";
@@ -24,6 +26,7 @@
 
   if (layer === "off" || layer === "glass") return;
 
+  const host = (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.wallpaper) || window.wallpaperHost;
   const box = document.getElementById("chat");
   const input = box.querySelector("textarea");
   const send = box.querySelector(".send");
@@ -36,12 +39,14 @@
       return null;
     }
   };
-  let ai = load() || params.get("ai") || "claude";
+  // A host remembers the choice itself and passes it back as ?ai=.
+  let ai = (!host && load()) || params.get("ai") || "claude";
   if (!SITES[ai]) ai = "claude";
 
   function choose(name) {
     ai = name;
     for (const b of picks) b.setAttribute("aria-pressed", String(b.dataset.ai === ai));
+    if (host) return;
     try {
       localStorage.setItem("koi-ai", ai);
     } catch {}
@@ -53,11 +58,14 @@
 
   const placeholder = input.placeholder;
   let hintTimer = 0;
-  function hint(text) {
-    input.placeholder = text;
+  /** Text in place of the placeholder for a few seconds; none puts the placeholder back. */
+  function hint(text, seconds = 5) {
     clearTimeout(hintTimer);
-    hintTimer = setTimeout(() => (input.placeholder = placeholder), 5000);
+    input.placeholder = text || placeholder;
+    if (text) hintTimer = setTimeout(() => (input.placeholder = placeholder), seconds * 1000);
   }
+  // A host that opens the prompt says how it went.
+  window.wallpaperHint = hint;
 
   /** Clipboard API first; it's unavailable on file:// pages, so fall back to execCommand. */
   async function copyText(text) {
@@ -82,6 +90,13 @@
     const q = input.value.trim();
     if (!q) return;
     const site = SITES[ai];
+    if (host) {
+      host.postMessage(JSON.stringify({ chat: { ai, prompt: q } }));
+      input.value = "";
+      update();
+      if (site.paste) hint("Opening Claude…", 25);
+      return;
+    }
     const url = site.url(q);
     if (site.paste) await copyText(q);
     window.open(url, "_blank", "noopener");
@@ -90,7 +105,12 @@
     if (site.paste) hint("Copied. Paste it into Claude with Ctrl+V");
   }
 
-  for (const b of picks) b.addEventListener("click", () => choose(b.dataset.ai));
+  for (const b of picks) {
+    b.addEventListener("click", () => {
+      choose(b.dataset.ai);
+      if (host) host.postMessage(JSON.stringify({ ai }));
+    });
+  }
   send.addEventListener("click", submit);
   input.addEventListener("input", update);
   input.addEventListener("keydown", (e) => {

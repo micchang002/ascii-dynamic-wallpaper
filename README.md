@@ -36,10 +36,33 @@ To stop it, press Ctrl+C or run `pkill -f wallpaper.py`.
 
 You don't need any extra packages for the system monitor. It reads `/proc` and uses `nvidia-smi` if you have an NVIDIA GPU; without one, the GPU rows are just left empty.
 
-### Windows / macOS
+## Install (Windows)
 
-Open `index.html?scene=koi`, `index.html?scene=delta` or `index.html?scene=plants` in [Lively Wallpaper](https://www.rocksdanister.com/lively/) (Windows) or [Plash](https://sindresorhus.com/plash) (macOS).
-The system monitor only works with the Linux launcher.
+You need Windows 10 or 11 and [Python 3](https://www.python.org/downloads/windows/); its installer also adds the `py` command used below. The scenes are drawn with Microsoft Edge WebView2, which comes with Windows 11; on Windows 10, [install the runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if it's missing.
+
+In PowerShell (without Git, download the repository as a ZIP from GitHub and unpack it instead of cloning):
+
+```powershell
+git clone https://github.com/micchang002/ascii-dynamic-wallpaper.git
+cd ascii-dynamic-wallpaper
+py -m pip install pywebview
+py wallpaper.py
+```
+
+It takes the same options as on Linux (below), so write `py wallpaper.py` wherever this page says `./wallpaper.py`. Monitors are numbered from 0, left to right. To start it automatically when you log in:
+
+```powershell
+py wallpaper.py --scene delta --install
+```
+
+`--uninstall` removes that again. To stop it, press Ctrl+C or run `py wallpaper.py --stop`. Only one runs at a time: starting it again replaces the one that's running. When it has no console to print to (at login), it writes to `%LOCALAPPDATA%\ascii-koi\wallpaper.log`.
+
+The system monitor reads Windows' own counters, and `nvidia-smi` if you have an NVIDIA GPU. Windows has no load average, so LOAD shows busy cores averaged over 1, 5 and 15 minutes, and there's no CPU temperature.
+
+### macOS
+
+Open `index.html?scene=koi`, `index.html?scene=delta` or `index.html?scene=plants` in [Plash](https://sindresorhus.com/plash).
+The system monitor only works with `wallpaper.py`.
 
 ## Options
 
@@ -71,14 +94,14 @@ Click `≡` in the bottom-right corner to switch scenes (and options such as oce
 
 Linked monitors share one count for each kind of animal: together they hold the per-monitor number (`--koi`, the tank's fish, the ocean's mantas and whales) for every monitor, split by screen area, and each monitor stays within about one of its share. Animals cross only from the fuller side, and an over-full monitor sends one at a time towards the door. A whale cow takes her calf along. When a monitor joins or leaves (say you switch it to another scene), the others make up the difference: a koi rises from the deep or sinks out of sight, and fish, mantas and whales swim in or off through an edge with no neighbour. If a monitor reports no size or a wrong one, `wallpaper.py` prints a hint, and that monitor keeps the old screen-relative sizes until you give it one with `--size`.
 
-To try it without Linux, serve the repo (`python3 -m http.server`) and open `http://localhost:8000/dev/screens.html`. It shows several monitors in one tab, drawn to scale, each labelled with what it holds and its share. Set them up with `?layout=1920x1080+0+0@3.62,2560x1440+1920+300@4.29` (size+x+y@px per mm, one per monitor) and pick a scene with `&scene=tank` or `&scene=ocean&view=side`.
+To try it without that many monitors, serve the repo (`python3 -m http.server`) and open `http://localhost:8000/dev/screens.html`. It shows several monitors in one tab, drawn to scale, each labelled with what it holds and its share. Set them up with `?layout=1920x1080+0+0@3.62,2560x1440+1920+300@4.29` (size+x+y@px per mm, one per monitor) and pick a scene with `&scene=tank` or `&scene=ocean&view=side`.
 
 ## Good to know
 
 - Your desktop icons stay visible and clickable on top of the wallpaper.
 - With Claude, the chat box copies your prompt and pastes it into a new chat for you. It doesn't send it, so you can check it first.
 - Scenes run at 24 fps by default, in the browser too (`?fps=30` to change it). Each monitor uses about a third of a CPU core at 1440p; use `--fps 15` if that's too much.
-- With `wallpaper.py`, a monitor that's at least 70% covered by windows drops to 5 fps, and one with a maximized or fullscreen window (or 95% covered) pauses until it shows again. Minimized windows and other workspaces don't count.
+- With `wallpaper.py`, a monitor that's at least 70% covered by windows drops to 5 fps, and one with a maximized or fullscreen window (or 95% covered) pauses until it shows again. Minimized windows and other workspaces (virtual desktops on Windows) don't count.
 
 ## Adding your own scene
 
@@ -104,3 +127,5 @@ Wallpaper.scene("name", ({ grid }) => ({
 | `menu.js` | The scene menu (bottom-right) |
 | `solid.js` | Small 3D bodies drawn as ASCII (z-buffer, rims, spine chains); used by ocean and tank |
 | `app.js` | The frame loop, mouse input, and the doors between monitors (`links`, `arrive`) |
+
+The launchers are `wallpaper.py` (Linux, and what you run on Windows too), `wallpaper_win.py` (Windows) and `wallpaper_common.py` (what both share: the options, the settings, and how monitors link).

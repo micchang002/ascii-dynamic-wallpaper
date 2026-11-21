@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ascii wallpaper chat</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+    </style>
+    <link rel="stylesheet" href="core/chat.css" />
+  </head>
+  <body>
+    <!--
+      Just the chat box's controls (?chat=controls), on a clear background: on Windows,
+      wallpaper.py shows this in a see-through window above the desktop icons, over the glass
+      panel the wallpaper page draws (?chat=glass).
+    -->
+    <form id="chat" onsubmit="return false">
+      <textarea rows="2" placeholder="How can I help you today?" aria-label="Message"></textarea>
+      <div class="row">
+        <div class="pick" role="group" aria-label="Open in">
+          <button type="button" data-ai="claude">Claude</button>
+          <button type="button" data-ai="chatgpt">ChatGPT</button>
+        </div>
+        <button type="button" class="send" aria-label="Send">↑</button>
+      </div>
+    </form>
+    <script src="core/chat.js"></script>
+  </body>
+</html>

@@ -6,7 +6,8 @@
  * wallpaper.py the page also posts the choice to the host (so it can remember it and
  * show or hide the native chat box). The host relays clicks rather than delivering them,
  * so app.js asks Wallpaper.menu.click(x, y) first; it returns true when the menu took it.
- * ?menu=0 leaves it out.
+ * ?menu=0 leaves it out. ?inset=top,right,bottom,left (px) is how much of each screen edge a
+ * taskbar covers (wallpaper.py passes it on Windows); the menu keeps clear of it.
  */
 (() => {
   "use strict";
@@ -35,11 +36,16 @@
   const toggle = root.querySelector(".toggle");
   const here = SCENES.find((s) => s.name === current);
   toggle.textContent = `≡ ${here ? here.label : current}`;
+  const inset = (params.get("inset") || "").split(",").map(Number);
+  if (inset.length === 4 && inset.every((v) => Number.isFinite(v) && v >= 0)) {
+    root.style.right = `${16 + inset[1]}px`;
+    root.style.bottom = `${16 + inset[2]}px`;
+  }
 
   function go(changes) {
     const next = new URLSearchParams(location.search);
     for (const [k, v] of Object.entries(changes)) next.set(k, v);
-    const host = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.wallpaper;
+    const host = (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.wallpaper) || window.wallpaperHost;
     if (host) host.postMessage(JSON.stringify(Object.fromEntries(next)));
     location.search = next.toString();
   }

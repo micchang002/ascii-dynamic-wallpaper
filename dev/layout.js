@@ -1,5 +1,5 @@
 /**
- * wallpaper.py's doors() and Layout in JS, for dev/screens.html (keep the two in step).
+ * wallpaper_common.py's doors() and Layout in JS, for dev/screens.html (keep the two in step).
  *
  * A screen is { x, y, w, h, pxmm, page }, where page is what the host can do to the page in it:
  * links(doors, share), arrive(side, x, y, data) and populate(n, kind). The page's own news goes
