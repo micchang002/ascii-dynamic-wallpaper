@@ -59,6 +59,10 @@ py wallpaper.py --scene delta --install
 
 The system monitor reads Windows' own counters, and `nvidia-smi` if you have an NVIDIA GPU. Windows has no load average, so LOAD shows busy cores averaged over 1, 5 and 15 minutes, and there's no CPU temperature.
 
+### Windows with Lively Wallpaper
+
+If you'd rather not install Python, you can show a scene with [Lively Wallpaper](https://www.rocksdanister.com/lively/) instead. Add a wallpaper in Lively and give it the page's address, for example `file:///C:/path/to/ascii-dynamic-wallpaper/index.html?scene=koi` (or `?scene=delta`, `?scene=plants`, or any other scene). Lively runs the page on its own, without `wallpaper.py`, so you don't get the system monitor, animals crossing between monitors, or the options above other than those you can put in the address (such as `?fps=15` or `?cats=3`).
+
 ### macOS
 
 Open `index.html?scene=koi`, `index.html?scene=delta` or `index.html?scene=plants` in [Plash](https://sindresorhus.com/plash).
