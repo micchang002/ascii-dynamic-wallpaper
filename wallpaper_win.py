@@ -563,14 +563,35 @@ class UI:
         self.timers.append(timer)
 
 
-def open_page(form, url, on_message, on_loading=None, on_loaded=None):
+def pin_scale(view, scale):
+    """Draw WebView2 control view's page at scale (devicePixelRatio). Behind the icons, WebView2
+    doesn't follow the monitor a window is on: with a 150% and a 100% monitor, both pages came
+    out at 150%, so the 100% one was drawn too big and the clicks passed on to it missed what it
+    shows. False if this WebView2 has no way to."""
+    from System.Reflection import BindingFlags
+
+    # The WinForms control keeps its controller, which has the setting, to itself.
+    field = view.GetType().GetField("_coreWebView2Controller", BindingFlags.Instance | BindingFlags.NonPublic)
+    controller = field.GetValue(view) if field else None
+    if controller is None:
+        return False
+    controller.ShouldDetectMonitorScaleChanges = False
+    controller.RasterizationScale = scale
+    return True
+
+
+def open_page(form, url, on_message, on_loading=None, on_loaded=None, scale=None):
     """Load url in pywebview window form's WebView2, with window.wallpaperHost for the page's news
-    (on_message(dict)). On the GUI thread, once the window has loaded its blank page."""
+    (on_message(dict)), drawn at scale if given. On the GUI thread, once the window has loaded
+    its blank page."""
     from System import Action, String
     from System.Threading.Tasks import Task
 
     view = form.webview
     core = view.CoreWebView2
+    if scale and not pin_scale(view, scale):
+        print("This WebView2 can't be told the monitor's scaling; with mixed scaling the wallpaper "
+              "may come out the wrong size and miss clicks", file=sys.stderr)
     # pywebview reads every message as a call into its own JS API; these are the page's.
     view.WebMessageReceived -= form.browser.on_script_notify
 
@@ -616,7 +637,7 @@ class Pond(Page):
         self.hwnd = self.form.Handle.ToInt64()
         desktop.attach(self.hwnd, self.monitor)
         self.form.Show()
-        open_page(self.form, self.url, self.on_message, on_loading=self.reloaded)
+        open_page(self.form, self.url, self.on_message, on_loading=self.reloaded, scale=self.monitor.scale)
 
     def reattach(self, desktop):
         desktop.attach(self.hwnd, self.monitor)
