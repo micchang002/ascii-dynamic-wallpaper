@@ -112,6 +112,8 @@ The first two read now playing; pywin32 reads Outlook; python-dateutil repeats e
 
 Click `≡` in the bottom-right corner to switch scenes (and options such as ocean's view and animals, or the cats' room). With `wallpaper.py`, each monitor remembers what you last picked and starts on it next time, unless you pass `--scene`. Add `?menu=0` to hide the button.
 
+On Windows the menu also has **Hide desktop icons**, for a clean desktop with only the wallpaper. It's remembered, and the icons come back as soon as the wallpaper stops. Right-clicking the desktop still works while they're hidden. If you turned the icons off in Windows itself (right-click the desktop, View, Show desktop icons), that setting stays as it is.
+
 ### Multiple monitors
 
 `wallpaper.py` lays the monitors out as in your display settings, offsets included. Each monitor's size in mm comes from the monitor itself (EDID), so glyphs and animals are the same physical size on all of them, even when their resolutions differ. Where two monitors touch, animals swim from one to the next through the shared part of the edge, as if the monitors stood butted together at the middle of that edge: what is 1 mm past one edge is 1 mm inside the other. Koi, tank and ocean all do this. Koi treat the rest of the edge as a wall. The tank and the sea run on past it, so fish, mantas and whales swim off and in there as before. The tank links side by side only. The ocean also links up and down when seen from above, but only side by side in its side view. Monitors only link when they run the same scene with the same options (for example ocean's view and animals). The 3D scenes on touching monitors share one perspective, so a whale halfway across is drawn alike on both.

@@ -6,7 +6,8 @@
  * wallpaper.py the page also posts the choice to the host (so it can remember it and
  * show or hide the native chat box). The host relays clicks rather than delivering them,
  * so app.js asks Wallpaper.menu.click(x, y) first; it returns true when the menu took it.
- * ?menu=0 leaves it out. ?inset=top,right,bottom,left (px) is how much of each screen edge a
+ * Under the scenes, switches for every scene: the Dynamic Island, and (when the host can) hiding
+ * the desktop icons. ?menu=0 leaves it out. ?inset=top,right,bottom,left (px) is how much of each screen edge a
  * taskbar covers (wallpaper.py passes it on Windows); the menu keeps clear of it.
  */
 (() => {
@@ -23,7 +24,7 @@
     { name: "microduck", label: "Microducks" },
     { name: "delta", label: "DRIC robotics lab" },
     { name: "plants", label: "Staghorn fern" },
-    { name: "abstract", label: "macOS", options: { style: ["silk", "ridges"] } },
+    { name: "abstract", label: "MacOS", options: { style: ["silk", "ridges"] } },
   ];
 
   const params = new URLSearchParams(location.search);
@@ -88,6 +89,29 @@
   island.innerHTML = `<span class="mark">${islandOn ? "●" : "○"}</span>Dynamic Island<span class="name">${islandOn ? "on" : "off"}</span>`;
   island.addEventListener("click", () => go({ island: islandOn ? "0" : "1" }));
   panel.appendChild(island);
+
+  // Hiding the desktop icons is the host's to do (wallpaper.py on Windows): the switch shows up
+  // once the host says whether they're hidden, through window.wallpaperDesktopIcons(hidden).
+  const icons = document.createElement("button");
+  icons.type = "button";
+  icons.className = "scene setting";
+  icons.setAttribute("role", "menuitemcheckbox");
+  icons.hidden = true;
+  let iconsHidden = false;
+  function showIcons(hidden) {
+    iconsHidden = !!hidden;
+    icons.hidden = false;
+    icons.classList.toggle("on", iconsHidden);
+    icons.setAttribute("aria-checked", String(iconsHidden));
+    icons.innerHTML = `<span class="mark">${iconsHidden ? "●" : "○"}</span>Hide desktop icons<span class="name">${iconsHidden ? "on" : "off"}</span>`;
+  }
+  window.wallpaperDesktopIcons = showIcons;
+  icons.addEventListener("click", () => {
+    const host = (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.wallpaper) || window.wallpaperHost;
+    showIcons(!iconsHidden);
+    if (host) host.postMessage(JSON.stringify({ hideIcons: iconsHidden }));
+  });
+  panel.appendChild(icons);
 
   let open = false;
   function setOpen(value) {

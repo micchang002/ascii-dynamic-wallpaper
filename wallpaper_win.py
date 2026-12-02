@@ -163,6 +163,7 @@ IsWindowVisible = api(user32, "IsWindowVisible", w.BOOL, w.HWND)
 IsIconic = api(user32, "IsIconic", w.BOOL, w.HWND)
 IsZoomed = api(user32, "IsZoomed", w.BOOL, w.HWND)
 ShowWindow = api(user32, "ShowWindow", w.BOOL, w.HWND, ctypes.c_int)
+ShowWindowAsync = api(user32, "ShowWindowAsync", w.BOOL, w.HWND, ctypes.c_int)
 GetWindowRect = api(user32, "GetWindowRect", w.BOOL, w.HWND, ctypes.POINTER(w.RECT))
 ClientToScreen = api(user32, "ClientToScreen", w.BOOL, w.HWND, ctypes.POINTER(w.POINT))
 WindowFromPoint = api(user32, "WindowFromPoint", w.HWND, w.POINT)
@@ -217,6 +218,7 @@ WS_EX_LAYERED, WS_EX_NOACTIVATE = 0x80000, 0x08000000
 SWP_NOSIZE, SWP_NOMOVE, SWP_NOZORDER, SWP_NOACTIVATE, SWP_FRAMECHANGED = 0x1, 0x2, 0x4, 0x10, 0x20
 HWND_TOP, HWND_BOTTOM, GA_ROOT, GW_HWNDPREV, SW_SHOWNOACTIVATE, SW_HIDE, LWA_ALPHA = 0, 1, 2, 3, 4, 0, 2
 WS_EX_TOPMOST = 0x8
+SW_SHOW = 5
 MDT_EFFECTIVE_DPI, MONITORINFOF_PRIMARY = 0, 1
 EDD_GET_DEVICE_INTERFACE_NAME, DISPLAY_DEVICE_ACTIVE = 1, 1
 DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_CLOAKED = 9, 14
@@ -389,6 +391,62 @@ class Desktop:
     def holds(self, hwnd):
         """Whether hwnd (from WindowFromPoint) is part of the desktop: icons or wallpaper."""
         return not hwnd or GetAncestor(hwnd, GA_ROOT) in self.windows
+
+    def icon_list(self):
+        """The list view that holds the desktop icons (in SHELLDLL_DefView), or None."""
+        view = self.icons if self.raised else FindWindowEx(self.icons, None, "SHELLDLL_DefView", None)
+        return FindWindowEx(view, None, "SysListView32", None) if view else None
+
+
+class DesktopIcons:
+    """The scene menu's "Hide desktop icons": hides the list view that holds the icons, so only
+    the wallpaper shows. Explorer itself carries on (right-clicking the desktop still works), and
+    it is undone when the wallpaper stops, or when Explorer restarts. Icons hidden in Windows'
+    own way (View > Show desktop icons) are left to it: this only shows what it hid."""
+
+    ADVANCED = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
+
+    def __init__(self, desktop):
+        self.desktop = desktop
+        self.hidden = bool(load_settings().get("hideIcons"))
+        self.hid = False  # whether we hid them (only then do we show them again)
+
+    @classmethod
+    def hidden_by_windows(cls):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, cls.ADVANCED) as key:
+                return winreg.QueryValueEx(key, "HideIcons")[0] == 1
+        except OSError:
+            return False
+
+    def apply(self):
+        """Make the icons what the setting says (again after Explorer made a new desktop)."""
+        icons = self.desktop.icon_list()
+        if not icons:
+            return
+        if self.hidden:
+            ShowWindowAsync(icons, SW_HIDE)
+            self.hid = True
+        elif (self.hid or not IsWindowVisible(icons)) and not self.hidden_by_windows():
+            # Shown again; also when a wallpaper that ended abruptly left them hidden.
+            ShowWindowAsync(icons, SW_SHOW)
+            self.hid = False
+
+    def set(self, hidden):
+        self.hidden = bool(hidden)
+        save_settings({"hideIcons": self.hidden})
+        self.apply()
+
+    def restore(self):
+        """Show them again as the wallpaper stops, if they were hidden here."""
+        if self.hid:
+            icons = self.desktop.icon_list()
+            if icons:
+                ShowWindowAsync(icons, SW_SHOW)
+            self.hid = False
+
+    def script(self):
+        return f"window.wallpaperDesktopIcons && wallpaperDesktopIcons({'true' if self.hidden else 'false'})"
 
 
 def pointer(desktop):
@@ -1476,11 +1534,19 @@ def main():
 
         def on_message(k, menu):
             """What pond k's page posts: news of its own (up, link terms, count), an animal leaving
-            through a door, the Dynamic Island's, or a menu pick."""
+            through a door, the Dynamic Island's, the desktop icons switch, or a menu pick."""
             def received(values):
-                island = state["island"]
+                island, icons = state["island"], state.get("icons")
                 if island and island.receive(k, values):
                     return
+                if "hideIcons" in values:
+                    if icons:
+                        icons.set(values["hideIcons"] is True)
+                        for pond in ponds:
+                            pond.run_js(icons.script())
+                    return
+                if "ready" in values and icons:  # a page (re)loaded: its menu shows the switch
+                    ponds[k].run_js(icons.script())
                 if not layout.receive(k, values) and "islandAction" not in values:
                     menu(values)
             return received
@@ -1507,6 +1573,8 @@ def main():
                 stop()
                 return
             state["progman"], state["desktop"] = desktop.progman, desktop
+            state["icons"] = icons = DesktopIcons(desktop)
+            icons.apply()
             ui = UI(ponds[0].window.native)
             prompts = Prompts(ui)
             if overlay:
@@ -1549,6 +1617,7 @@ def main():
                     state["progman"] = desktop.progman
                     for pond in ponds:
                         pond.reattach(desktop)
+                    icons.apply()
 
             def start():
                 ui.every(POLL_MS, poll)
@@ -1623,6 +1692,9 @@ def main():
     # Ctrl+C, or the console closing: stop for good (pywebview ends its loop on Ctrl+C too).
     def on_console(_event):
         state["stopping"] = True
+        # Closing the console ends the process right after this: show the icons first.
+        if state.get("icons"):
+            state["icons"].restore()
         return False
 
     global _console_handler
@@ -1631,7 +1703,11 @@ def main():
     failures = WebView2Failures()
     logging.getLogger("pywebview").addHandler(failures)
 
-    webview.start(setup, gui="edgechromium", private_mode=False, storage_path=str(DATA / "WebView2"))
+    try:
+        webview.start(setup, gui="edgechromium", private_mode=False, storage_path=str(DATA / "WebView2"))
+    finally:
+        if state.get("icons"):
+            state["icons"].restore()
 
     if not state["stopping"] and state.get("progman"):
         # The windows closed by themselves: Explorer may have restarted and taken them along. If a

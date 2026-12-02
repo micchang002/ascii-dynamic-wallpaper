@@ -59,6 +59,9 @@
   to { opacity: 1; transform: none; }
 }
 
+#menu [hidden] {
+  display: none !important;
+}
 #menu .scene {
   display: flex;
   align-items: baseline;
