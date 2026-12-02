@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ask Claude</title>
+    <link rel="stylesheet" href="core/glass.css" />
+    <link rel="stylesheet" href="core/island.css" />
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+      .ask { position: fixed; inset: 0; height: auto; }
+    </style>
+  </head>
+  <body>
+    <!--
+      The Dynamic Island's Ask Claude field, to type into: on Windows the wallpaper behind the
+      desktop icons can't take the keyboard, so wallpaper_win.py (AskPopup) shows this in a
+      see-through window laid exactly over the island's field (core/island.js). Enter sends the
+      prompt to the host, which opens Claude; Esc puts it away.
+    -->
+    <form class="ask" onsubmit="return false">
+      <input class="ask-input" type="text" placeholder="How can I help you today?" aria-label="Ask Claude" autocomplete="off" />
+      <button type="button" class="ask-send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l7 7-1.4 1.4-4.6-4.6V20h-2V7.8l-4.6 4.6L5 11z"/></svg></button>
+    </form>
+    <script>
+      (() => {
+        "use strict";
+        const host = window.wallpaperHost;
+        const post = (message) => host && host.postMessage(JSON.stringify(message));
+        const input = document.querySelector(".ask-input");
+
+        function submit() {
+          const prompt = input.value.trim();
+          if (!prompt) return;
+          input.value = "";
+          post({ chat: { ai: "claude", prompt } });
+        }
+
+        /** The host shows the box: start empty, in the island's theme, ready to type. */
+        window.wallpaperAskOpen = (theme) => {
+          document.documentElement.dataset.theme = theme === "light" ? "light" : "dark";
+          input.value = "";
+          input.focus();
+        };
+
+        input.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" && !e.isComposing) {
+            e.preventDefault();
+            submit();
+          } else if (e.key === "Escape") {
+            post({ close: true });
+          }
+        });
+        document.querySelector(".ask-send").addEventListener("click", submit);
+      })();
+    </script>
+  </body>
+</html>

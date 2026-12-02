@@ -1,19 +1,20 @@
 # ascii wallpaper
 
-Animated desktop wallpapers drawn entirely in ASCII characters.
+Animated desktop wallpapers drawn in ASCII characters (and one painted scene, `abstract`).
 Inspired by [stackedlol/ascii-sharks](https://github.com/stackedlol/ascii-sharks).
 
 | Scene | What it shows |
 |-------|---------------|
-| `koi` | A koi pond that follows the clock (dark at night, milk-white by day). Click to feed the fish. It also has a glass chat box that sends your prompt to Claude or ChatGPT. |
+| `koi` | A koi pond that follows the clock (dark at night, milk-white by day). Click to feed the fish. No chat box. |
 | `delta` | The DRIC logo on black, with colours that change through the day. A UR5 arm on a rail swaps the letters around; click a letter to swap it yourself. A live CPU/GPU monitor sits in the top-right. |
 | `cats` | Playful ASCII cats across 3 selectable scenes (Living Room, Rooftop, Garden). Configure the number of cats (`--cats 3` or `?cats=3`), play with laser pointer and toys (yarn ball, wind-up mouse, treats), pet them to make them purr, and watch them leave paw prints on your desktop. Cats are drawn at koi scale with 22 poses (loaf, lying on the side, curled asleep, grooming, stretching, belly-up…); open `?scene=cats&pose=all` to see them all. No chat box. |
-| `shore` | The koi pond and its grassy bank, all seen from above, with stones, reeds and cats (`--cats 3`). The cats watch koi that swim up to the bank, creep after them and swat at the water; the koi scatter, and sometimes one splashes the cat back. Cats also come to the edge to drink. Click the water to feed the koi (they crowd the bank, and the cats notice), click the bank to call a cat, rest the cursor on a cat to pet it. |
+| `shore` | The koi pond and its grassy bank, all seen from above, with stones, reeds and cats (`--cats 3`). The cats watch koi that swim up to the bank, creep after them and swat at the water; the koi scatter, and sometimes one splashes the cat back. Cats also come to the edge to drink. Click the water to feed the koi (they crowd the bank, and the cats notice), click the bank to call a cat, rest the cursor on a cat to pet it. It also has a glass chat box that sends your prompt to Claude or ChatGPT. |
 | `ocean` | Manta rays and humpback whales over a school of fish, drawn as small 3D bodies. Seen from above (`--view top`) or through the water from below (`--view side`); `--species mix`, `manta` or `whale` (whales bring a calf). Switch from the scene menu or with keys V / S (H shows a small switcher in the top-left). Mantas somersault through plankton you click into the water; whales rise to blow. Follows the clock. |
 | `tank` | A goldfish aquarium: ryukin, oranda, black telescope-eye, ranchu, comet and shubunkin with flowing see-through tails. Click to sprinkle flakes; rest the cursor on the glass and the fish come to look at you. The lamp turns off at night. |
 | `fireflies` | Fireflies over a meadow and a moonlit pond. They start out blinking at random and, over a minute, fall into step until the whole field flashes together (`?sync=60` sets how long). Click to flash a lantern and they answer in a spreading ring. |
 | `microduck` | Little two-legged robot ducks (after Pollen Robotics' Microduck: loaf-shaped head with one camera eye, a flat bill that drops open, black servo neck and legs, chunky two-tone feet) in a playroom, in cream, sky, lavender and graphite. They waddle about, look at you, sit and doze, dance, chat in their own voices, roller-skate (and wipe out, then get back up), carry toys to the basket in their beaks, kick a ball around, recharge at the dock, and sometimes race. Move the cursor and they chase it like a laser dot; rest it on a duck to pet it; click a duck to boop it, anywhere else to drop a toy. `--ducks 4` or `?ducks=4`; open `?scene=microduck&pose=all` to see every colourway from several angles. |
 | `plants` | A staghorn fern on a curving tree branch. It sprouts at dawn, grows into a big plant through the day, wilts after sunset and drops its dead fronds before the next dawn, then starts again. Small birds hop around the branches and sleep there at night. Click to blow a gust of wind and scare off nearby birds. |
+| `abstract` | Painted, not ASCII: soft abstract wallpapers that keep moving. `--style silk`: dark satin sheets edged with thin lines of light, rippling slowly while a sheen slides along them. `--style ridges`: pink-to-violet ridges falling into a misty valley, swaying as the mist drifts; pale by day, warm at dawn and dusk, deep indigo at night. No chat box. |
 
 ## Install (Linux)
 
@@ -76,17 +77,36 @@ The system monitor only works with `wallpaper.py`.
 ./wallpaper.py --scene cats --cats 5 --env room # 5 cats in living room (or roof, garden)
 ./wallpaper.py --scene microduck --ducks 6 # six robot ducks
 ./wallpaper.py --scene ocean --view side --species whale # whales seen through the water
+./wallpaper.py --scene abstract --style ridges # painted ridges (or silk)
 ./wallpaper.py --scene delta,koi    # one scene per monitor
 ./wallpaper.py --size 1:597x336     # monitor 1's screen size in mm, if it reports a wrong one
 ./wallpaper.py --no-link            # koi stay on their own monitor
 ./wallpaper.py --window             # preview in a normal window
 ./wallpaper.py --fps 15             # use less CPU (default 24)
 ./wallpaper.py --cycle 120          # play a whole day in 2 minutes
-./wallpaper.py --ai chatgpt         # koi chat box opens ChatGPT instead of Claude
+./wallpaper.py --ai chatgpt         # shore's chat box opens ChatGPT instead of Claude
 ./wallpaper.py --no-chat            # hide the chat box
+./wallpaper.py --calendar URL       # Dynamic Island calendar from an iCal link (remembered)
 ```
 
 To try a scene in a browser, open `index.html?scene=delta`.
+
+### Dynamic Island
+
+The scene menu has a **Dynamic Island** switch (or add `?island=1`): a black pill at the top centre of the screen. It works over any scene. Closed, it shows what's playing, your next meeting once it's less than an hour away, or the CPU. Rest the pointer on it and it springs open, with four views (pick one with the buttons at the top):
+
+- **Now playing**: the song or video that Windows' media controls show (Spotify, a browser tab, Media Player and others), with its cover art and progress, plus previous, play/pause and next.
+- **System**: CPU, GPU and memory, uptime, load and temperature, from the same readings as the system monitor.
+- **Calendar**: your next three events this week. It reads classic Outlook's calendar while Outlook is running, including your work account and repeating meetings; it never starts Outlook itself, and the new Outlook can't be read. Otherwise it reads an iCal link, such as Google Calendar's *secret address in iCal format* or the ICS link from Outlook on the web's *Publish calendar*. Give the link once and it's remembered: `py wallpaper.py --calendar "https://..."`. Use `--calendar off` to forget it.
+- **Ask Claude** (the orange star): type your prompt straight away. Enter opens a new Claude chat with it pasted in, like the chat box; Esc or clicking elsewhere puts it away.
+
+Now playing, Calendar and Ask Claude need `wallpaper.py` on Windows, plus a few packages:
+
+```powershell
+py -m pip install winrt-Windows.Media.Control winrt-Windows.Storage.Streams pywin32 python-dateutil tzdata
+```
+
+The first two read now playing; pywin32 reads Outlook; python-dateutil repeats events from an iCal link; tzdata gives Windows the time zones that iCal links name. On Linux only the System view works so far. In a plain browser, Ask Claude copies your prompt and opens claude.ai.
 
 ### Scene menu
 
@@ -122,7 +142,7 @@ Wallpaper.scene("name", ({ grid }) => ({
 }));
 ```
 
-`scenes/koi.js`, `scenes/delta.js` and `scenes/plants.js` are full examples. The shared code is in `core/`:
+`scenes/koi.js`, `scenes/delta.js` and `scenes/plants.js` are full examples. A scene that paints the canvas itself instead of filling the grid returns `paint(ctx, W, H, t, dt)` in place of `draw` (see `scenes/abstract.js`). The shared code is in `core/`:
 
 | File | What it does |
 |------|--------------|

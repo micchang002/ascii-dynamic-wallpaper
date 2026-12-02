@@ -1,0 +1,636 @@
+/*
+ * The Dynamic Island (core/island.js): a black pill at the top centre that springs open into a
+ * wider panel while the pointer is over it. Black whatever the scene's theme, so it sets its own
+ * colours. The Ask Claude field (.ask) is styled on its own, since ask.html draws the same field
+ * to type into on Windows.
+ */
+#island {
+  --open-w: 440px;
+  --open-h: 156px;
+  --island-ink: rgba(255, 255, 255, 0.95);
+  --island-soft: rgba(255, 255, 255, 0.55);
+  --island-faint: rgba(255, 255, 255, 0.12);
+  --island-accent: #a9a6ff;
+  --island-spring: cubic-bezier(0.32, 1.32, 0.5, 1);
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  width: 150px;
+  height: 30px;
+  transform: translateX(-50%);
+  border-radius: 15px;
+  background: #000;
+  color: var(--island-ink);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 8px 24px rgba(0, 0, 0, 0.35);
+  font: 13px/1.25 var(--glass-font);
+  overflow: hidden;
+  user-select: none;
+  z-index: 9;
+  transition:
+    width 0.55s var(--island-spring),
+    height 0.55s var(--island-spring),
+    border-radius 0.55s var(--island-spring);
+}
+#island.open {
+  width: var(--open-w);
+  height: var(--open-h);
+  border-radius: 40px;
+}
+
+:where(#island) button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+:where(#island) button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+#island svg {
+  fill: currentColor;
+}
+
+/* A progress ring: the track, and the value drawn from the top, clockwise. */
+#island .ring {
+  transform: rotate(-90deg);
+}
+#island .ring circle {
+  fill: none;
+  stroke-width: 4;
+}
+#island .ring .track {
+  stroke: var(--island-faint);
+}
+#island .ring .value {
+  stroke: var(--island-accent);
+  stroke-linecap: round;
+  transition: stroke-dasharray 0.6s ease;
+}
+
+/* ------------------------------------------------------------ closed */
+
+#island .compact,
+#island .expanded {
+  z-index: 2;
+}
+#island .compact {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 9px 0 7px;
+  transition: opacity 0.2s, transform 0.4s var(--island-spring);
+}
+#island.open .compact {
+  opacity: 0;
+  transform: scale(0.85);
+  pointer-events: none;
+}
+#island .lead,
+#island .trail {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#island .compact .ring {
+  width: 16px;
+  height: 16px;
+}
+#island .compact .ring circle {
+  stroke-width: 5;
+}
+#island .compact .art {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  display: none;
+}
+#island.lead-art .compact .art { display: block; }
+#island.lead-art .compact .ring { display: none; }
+#island .compact .bars { display: none; }
+#island.trail-bars .compact .bars { display: flex; }
+#island.trail-bars .compact .chip { display: none; }
+#island .compact .bars {
+  height: 12px;
+}
+#island .compact .bars i {
+  width: 2.5px;
+}
+#island .chip {
+  color: var(--island-soft);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#island .chip.event {
+  display: flex;
+  align-items: center;
+  max-width: 112px;
+  color: var(--island-soft);
+}
+#island .chip .ev-title {
+  margin-right: 5px;
+  color: var(--island-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#island .cal-dot {
+  flex: none;
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: #ff9f0a;
+  box-shadow: 0 0 6px rgba(255, 159, 10, 0.7);
+  vertical-align: 1px;
+}
+
+#island .art {
+  flex: none;
+  border-radius: 6px;
+  background:
+    radial-gradient(circle at 75% 30%, rgba(150, 170, 230, 0.9), transparent 55%),
+    linear-gradient(135deg, #3a3466, #191728 60%, #2a3560);
+  background-size: cover;
+  background-position: center;
+}
+
+/* The little level meter; it stops when paused. */
+#island .bars {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 16px;
+}
+#island .bars i {
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--island-accent);
+  transform-origin: center;
+  animation: island-bar 0.9s ease-in-out infinite;
+}
+#island .bars i:nth-child(2) { animation-delay: -0.3s; }
+#island .bars i:nth-child(3) { animation-delay: -0.6s; }
+#island .bars i:nth-child(4) { animation-delay: -0.15s; }
+#island.paused .bars i {
+  animation-play-state: paused;
+  transform: scaleY(0.25);
+}
+@keyframes island-bar {
+  0%, 100% { transform: scaleY(0.3); }
+  50% { transform: scaleY(1); }
+}
+
+/* ------------------------------------------------------------ open */
+
+#island .expanded {
+  position: absolute;
+  inset: 0;
+  padding: 13px 18px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  opacity: 0;
+  transform: scale(0.92) translateY(-8px);
+  transition: opacity 0.15s, transform 0.45s var(--island-spring);
+  pointer-events: none;
+}
+#island.open .expanded {
+  opacity: 1;
+  transform: none;
+  transition-delay: 0.12s, 0s;
+  pointer-events: auto;
+}
+
+#island .top {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  height: 24px;
+  padding: 0 6px;
+}
+#island .date {
+  color: var(--island-soft);
+  font-size: 12px;
+  white-space: nowrap;
+}
+#island .time {
+  justify-self: end;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* View switcher: a small segmented control. */
+#island .tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 12px;
+  background: var(--island-faint);
+}
+#island .tabs button {
+  width: 30px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--island-soft);
+  transition: background 0.15s, color 0.15s;
+}
+#island .tabs button svg {
+  width: 13px;
+  height: 13px;
+}
+#island .tabs button.on {
+  color: var(--island-ink);
+  background: rgba(255, 255, 255, 0.2);
+}
+#island .tabs .tab-claude,
+#island .tabs .tab-claude.on {
+  color: #d97757;
+}
+#island .tabs button:not(.on):hover,
+#island .tabs button.hover:not(.on) {
+  color: var(--island-ink);
+}
+
+#island .views {
+  position: relative;
+  flex: 1;
+}
+#island .view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 0.2s, transform 0.3s var(--island-spring);
+  pointer-events: none;
+}
+#island .view.on {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+/* ---- now playing */
+
+#island .view[data-view="media"] {
+  flex-direction: column;
+  justify-content: center;
+  gap: 9px;
+  padding: 0 4px;
+}
+#island .media {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+#island .media .art {
+  width: 54px;
+  height: 54px;
+  border-radius: 12px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+}
+#island .track {
+  flex: 1;
+  min-width: 0;
+}
+#island .title,
+#island .artist {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#island .title {
+  font-weight: 600;
+}
+#island .artist {
+  color: var(--island-soft);
+  font-size: 12px;
+}
+#island .controls {
+  display: flex;
+  gap: 4px;
+}
+#island .controls button {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  transition: background 0.15s, transform 0.15s;
+}
+#island .controls button:not(:disabled):hover,
+#island .controls button.hover:not(:disabled) {
+  background: var(--island-faint);
+}
+#island .controls button:not(:disabled):active {
+  transform: scale(0.9);
+}
+#island .controls svg {
+  width: 18px;
+  height: 18px;
+}
+#island .play svg {
+  width: 22px;
+  height: 22px;
+}
+#island .play .pause-icon { display: block; }
+#island .play .play-icon { display: none; }
+#island.paused .play .pause-icon { display: none; }
+#island.paused .play .play-icon { display: block; }
+
+#island .progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--island-soft);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+#island .progress[hidden] {
+  visibility: hidden;
+  display: flex;
+}
+#island .rail {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--island-faint);
+  overflow: hidden;
+}
+#island .rail b {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--island-ink);
+  border-radius: 2px;
+  transition: width 1s linear;
+}
+
+/* ---- system */
+
+#island .view[data-view="system"] {
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+}
+#island .gauge {
+  width: 76px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+#island .dial {
+  position: relative;
+  width: 50px;
+  height: 50px;
+  margin-bottom: 3px;
+}
+#island .dial .ring {
+  width: 100%;
+  height: 100%;
+}
+#island .dial .num {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#island .g-gpu { --island-accent: #64d2ff; }
+#island .g-mem { --island-accent: #30d158; }
+#island .gauge.hot { --island-accent: #ff9f0a; }
+#island .gauge .label {
+  font-size: 11px;
+  font-weight: 600;
+}
+#island .gauge .sub {
+  color: var(--island-soft);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#island .facts {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 108px;
+  font-size: 11px;
+}
+#island .facts div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+#island .facts span {
+  color: var(--island-soft);
+}
+#island .facts b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- calendar */
+
+#island .view[data-view="calendar"] {
+  align-items: center;
+}
+#island .events {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+#island .ev {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 9px;
+}
+#island .ev.now {
+  background: var(--island-faint);
+}
+#island .ev i {
+  flex: none;
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--island-accent);
+}
+#island .ev.now i {
+  background: #ff9f0a;
+}
+#island .ev .when {
+  flex: none;
+  width: 86px;
+  color: var(--island-soft);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#island .ev .what {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+#island .ev .what em {
+  font-style: normal;
+  font-weight: 400;
+  color: var(--island-soft);
+}
+#island .ev .rel {
+  flex: none;
+  color: var(--island-soft);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+#island .ev.now .rel {
+  color: #ff9f0a;
+  font-weight: 600;
+}
+#island .more,
+#island .empty {
+  padding: 0 8px;
+  color: var(--island-soft);
+  font-size: 11px;
+}
+#island .empty {
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.5;
+}
+#island .empty code {
+  font: 11px ui-monospace, Consolas, monospace;
+}
+
+/* ------------------------------------------------------------ Ask Claude */
+
+#island .view[data-view="claude"] {
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 4px;
+}
+#island .claude-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 4px;
+}
+#island .claude-head .spark {
+  width: 16px;
+  height: 16px;
+  color: #d97757;
+}
+#island .claude-head .spark svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+#island .claude-note {
+  margin-left: auto;
+  color: var(--island-soft);
+  font-size: 11px;
+}
+#island.hinting .claude-note {
+  color: var(--island-ink);
+}
+
+/* The field: here, and in ask.html, which is laid exactly over it to be typed into. */
+.ask {
+  --ask-accent: #d97757;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  box-sizing: border-box;
+  padding: 0 6px 0 16px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.95);
+  font: 13px/1 var(--glass-font);
+  cursor: text;
+}
+.ask .ask-open {
+  flex: 1;
+  height: 100%;
+  text-align: left;
+  color: rgba(255, 255, 255, 0.5);
+  cursor: text;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ask .ask-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.ask .ask-input::placeholder {
+  color: rgba(255, 255, 255, 0.5);
+}
+.ask .ask-send {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--ask-accent);
+  color: #fff;
+  cursor: pointer;
+  transition: transform 0.15s, filter 0.15s;
+}
+.ask .ask-send:hover,
+.ask .ask-send.hover {
+  filter: brightness(1.1);
+}
+.ask .ask-send:active {
+  transform: scale(0.9);
+}
+.ask .ask-send svg {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+}
+#island .ask:hover,
+#island .ask:has(.hover) {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+/* In the island the field is a button until it's typed into (a page that can take the keyboard). */
+#island .ask-input { display: none; }
+#island.typing .ask-input { display: block; }
+#island.typing .ask-open { display: none; }
+/* While ask.html lies over it, the field is drawn there instead. */
+#island.asking .ask > * { visibility: hidden; }
+#island.asking .ask { background: none; box-shadow: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  #island, #island .compact, #island .expanded, #island .view { transition-duration: 0.01s; }
+  #island .bars i { animation: none; }
+}

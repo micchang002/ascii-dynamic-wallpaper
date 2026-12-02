@@ -10,7 +10,7 @@
  * The colours follow the local clock: dark at night, warm at dawn and dusk, milk-white by day.
  *
  * URL params: koi=7, pads=5, hour=13.5 (pin the time of day), cycle=120 (a whole day in
- * this many seconds). Click to drop food; koi drift towards a resting cursor.
+ * this many seconds). Click to drop food; koi drift towards a resting cursor. No chat box.
  *
  * Across monitors: with ?pxmm= the koi, pads and ripples keep the same size on every monitor,
  * and a koi that swims into a door (see core/app.js) carries on in the neighbour's pond. While
@@ -88,7 +88,7 @@ Wallpaper.scene("koi", (api) => {
     sky.light = lerp(a[5], b[5], t);
     sky.shadow = lerp(a[6], b[6], t);
     sky.hour = hour;
-    // The chat box goes dark-on-light while the pond is milk-white (wallpaper.py matches this).
+    // The scene menu goes dark-on-light while the pond is milk-white.
     setTheme(hour >= 8.5 && hour < 18 ? "light" : "dark");
   }
 
@@ -845,5 +845,6 @@ Wallpaper.scene("koi", (api) => {
     resize, paintBackdrop, step, draw, pointerMove, click, populate,
     arrive: cross.arrive,
     population: () => ({ koi: KOI_COUNT }),
+    chat: false,
   };
 });

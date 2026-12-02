@@ -8,13 +8,19 @@ back (core/app.js has the page's side). A launcher's Pond is a Page (below) plus
 shows it. dev/layout.js has doors() and Layout in JS, for dev/screens.html (keep the two in step).
 """
 import argparse
+import functools
 import json
 import math
 import os
 import pathlib
+import re
 import subprocess
 import sys
+import threading
+import time
+import urllib.request
 from collections import namedtuple
+from datetime import datetime, timedelta, timezone
 
 HERE = pathlib.Path(__file__).resolve().parent
 if sys.platform == "win32":
@@ -33,9 +39,9 @@ CLOCK_THEMED = {"koi", "cats", "cat", "shore", "ocean"}
 # When the chat controls go dark-on-light: while the koi pond is milk-white (scenes/koi.js).
 LIGHT_HOURS = (8.5, 18)
 # Scenes without a chat box (they return chat: false).
-NO_CHAT = {"delta", "cats", "ocean", "tank", "fireflies", "microduck", "plants"}
+NO_CHAT = {"koi", "delta", "cats", "ocean", "tank", "fireflies", "microduck", "plants", "abstract"}
 # What the page's scene menu sets (core/menu.js); remembered per monitor.
-MENU_KEYS = {"scene", "view", "species", "env"}
+MENU_KEYS = {"scene", "view", "species", "env", "style", "island"}
 # A monitor this much covered by windows pauses its scene; this much slows it to SLOW_FPS.
 COVERED_PAUSE, COVERED_SLOW, SLOW_FPS = 0.95, 0.7, 5
 COVERAGE_MS = 500
@@ -88,6 +94,7 @@ def add_options(parser):
                         help="cats scene environment: room, roof, garden (default room)")
     parser.add_argument("--view", choices=["top", "side"], help="ocean: look down from above or through the water")
     parser.add_argument("--species", choices=["mix", "manta", "whale"], help="ocean: which animals (default mix)")
+    parser.add_argument("--style", choices=["silk", "ridges"], help="abstract: dark silk or layered ridges (default silk)")
     parser.add_argument("--fps", type=int, default=24, help="frame cap; lower saves CPU (default 24)")
     parser.add_argument("--monitor", type=int, help="only this monitor index")
     parser.add_argument("--size", type=size_list,
@@ -97,6 +104,9 @@ def add_options(parser):
     parser.add_argument("--cycle", type=float, help="run a whole day in this many seconds (preview)")
     parser.add_argument("--ai", choices=["claude", "chatgpt"], default="claude", help="chat box default (default claude)")
     parser.add_argument("--no-chat", action="store_true", help="hide the chat box")
+    parser.add_argument("--calendar", metavar="URL",
+                        help="Dynamic Island calendar: an iCal (.ics) link or file, remembered from then on; "
+                        "'off' forgets it (on Windows, a running Outlook comes first)")
     parser.add_argument("--window", action="store_true", help="show in a normal window instead")
     parser.add_argument("--install", action="store_true", help="add a login autostart entry and exit")
 
@@ -131,6 +141,8 @@ def page_query(args):
         query["view"] = args.view
     if args.species:
         query["species"] = args.species
+    if args.style:
+        query["style"] = args.style
     return query
 
 
@@ -157,6 +169,15 @@ def load_settings():
 def save_settings(values):
     SETTINGS.parent.mkdir(parents=True, exist_ok=True)
     SETTINGS.write_text(json.dumps({**load_settings(), **values}))
+
+
+def calendar_link(args):
+    """The iCal link for the Dynamic Island: --calendar (remembered), else the remembered one."""
+    if args.calendar:
+        link = None if args.calendar.lower() == "off" else args.calendar
+        save_settings({"calendar": link})
+        return link
+    return load_settings().get("calendar")
 
 
 def light_chat(hour):
@@ -552,3 +573,191 @@ class Layout:
                 return
         # The door shut on the way (the neighbour switched scenes): send it back.
         self.ponds[i].arrive(side, x, y, data)
+
+
+# ------------------------------------------------------------- the Dynamic Island's calendar
+
+
+class Calendar:
+    """Upcoming events for the Dynamic Island (window.wallpaperCalendar), from the first of
+    `sources` that has any to give: [(name, events(start, end))], where events returns a list of
+    {title, start, end, allDay, location} (times in ms since the epoch), or None when it has
+    nothing to say (Outlook isn't running, no link was given). Read on a thread of its own every
+    minute, since Outlook or the network can take a while to answer."""
+
+    REFRESH_S = 60
+    DAYS = 8  # today and the week after it
+    MOST = 12
+
+    def __init__(self, sources):
+        self.sources = sources
+        self.latest = None
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def _loop(self):
+        while True:
+            self.latest = self._read()
+            time.sleep(self.REFRESH_S)
+
+    def _read(self):
+        now = datetime.now()
+        start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        end = start + timedelta(days=self.DAYS)
+        for name, source in self.sources:
+            try:
+                events = source(start, end)
+            except Exception as e:  # keep the wallpaper running whatever a calendar does
+                print(f"calendar ({name}): {e}", file=sys.stderr)
+                events = None
+            if events is not None:
+                upcoming = sorted((e for e in events if e["end"] > now.timestamp() * 1000), key=lambda e: e["start"])
+                return {"source": name, "events": upcoming[:self.MOST]}
+        return {"source": None, "events": []}
+
+
+class IcsCalendar:
+    """Events from an iCal (.ics) link or file: what Google Calendar ("Secret address in iCal
+    format") and Outlook on the web (Publish calendar) give. Fetched every REFETCH_S. Repeating
+    events need python-dateutil (py -m pip install python-dateutil); without it each shows only
+    its first time."""
+
+    REFETCH_S = 15 * 60
+
+    def __init__(self, link):
+        self.link = link.replace("webcal://", "https://", 1) if link.startswith("webcal://") else link
+        self.parsed, self.fetched = None, 0
+
+    def __call__(self, start, end):
+        if self.parsed is None or time.monotonic() - self.fetched > self.REFETCH_S:
+            self.fetched = time.monotonic()  # a failed fetch waits as long before the next try
+            self.parsed = parse_ics(self._fetch())
+        overridden = {(e["UID"][0], ics_time(*e["RECURRENCE-ID"])[0]) for e in self.parsed
+                      if "UID" in e and "RECURRENCE-ID" in e}
+        events = []
+        for event in self.parsed:
+            if "DTSTART" not in event or event.get("STATUS", ("",))[0].upper() == "CANCELLED":
+                continue
+            title = ics_text(event.get("SUMMARY", ("",))[0]) or "(no title)"
+            location = ics_text(event.get("LOCATION", ("",))[0])
+            uid = event.get("UID", ("",))[0]
+            for begin, finish, all_day in ics_occurrences(event, start, end):
+                if "RECURRENCE-ID" not in event and (uid, begin) in overridden:
+                    continue  # this one was moved or changed: its own VEVENT has it
+                events.append({"title": title, "location": location, "allDay": all_day,
+                               "start": begin.timestamp() * 1000, "end": finish.timestamp() * 1000})
+        return events
+
+    def _fetch(self):
+        if re.match(r"https?://", self.link, re.I):
+            request = urllib.request.Request(self.link, headers={"User-Agent": "ascii-wallpaper"})
+            with urllib.request.urlopen(request, timeout=20) as response:
+                return response.read().decode("utf-8", "replace")
+        return pathlib.Path(self.link).expanduser().read_text(encoding="utf-8", errors="replace")
+
+
+def parse_ics(text):
+    """The VEVENTs in an iCal file, each {NAME: (value, {param: value})}, with EXDATE a list."""
+    lines = []
+    for raw in text.splitlines():
+        if raw[:1] in (" ", "\t") and lines:
+            lines[-1] += raw[1:]  # a folded line
+        else:
+            lines.append(raw)
+    events, event, inner = [], None, 0
+    for line in lines:
+        upper = line.upper()
+        if upper == "BEGIN:VEVENT":
+            event, inner = {"EXDATE": []}, 0
+        elif event is None:
+            continue
+        elif upper == "END:VEVENT":
+            events.append(event)
+            event = None
+        elif upper.startswith("BEGIN:"):
+            inner += 1  # a VALARM: its SUMMARY isn't the event's
+        elif upper.startswith("END:"):
+            inner -= 1
+        elif not inner:
+            head, sep, value = ics_split(line)
+            if not sep:
+                continue
+            name, *rest = head.split(";")
+            params = dict(p.split("=", 1) for p in rest if "=" in p)
+            params = {k.upper(): v.strip('"') for k, v in params.items()}
+            name = name.upper()
+            if name == "EXDATE":
+                event["EXDATE"] += [(v, params) for v in value.split(",")]
+            elif name not in event:
+                event[name] = (value, params)
+    return events
+
+
+def ics_split(line):
+    """A content line's name;params, ":" and value (a ":" inside a quoted param doesn't count)."""
+    quoted = False
+    for i, c in enumerate(line):
+        if c == '"':
+            quoted = not quoted
+        elif c == ":" and not quoted:
+            return line[:i], ":", line[i + 1:]
+    return line, "", ""
+
+
+def ics_text(value):
+    return re.sub(r"\\([\;,nN])", lambda m: " " if m.group(1) in "nN" else m.group(1), value).strip()
+
+
+@functools.lru_cache(maxsize=64)
+def ics_zone(tzid):
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(tzid)
+    except Exception:  # a Windows zone name ("Taipei Standard Time"), or no tz database: local time
+        return None
+
+
+def ics_time(value, params):
+    """(the time as a naive local datetime, whether it is a whole day)."""
+    value = value.strip()
+    if params.get("VALUE") == "DATE" or len(value) == 8:
+        return datetime.strptime(value[:8], "%Y%m%d"), True
+    moment = datetime.strptime(value.rstrip("Zz")[:15], "%Y%m%dT%H%M%S")
+    zone = timezone.utc if value[-1:] in "Zz" else ics_zone(params["TZID"]) if params.get("TZID") else None
+    return (moment.replace(tzinfo=zone).astimezone().replace(tzinfo=None) if zone else moment), False
+
+
+def ics_duration(value):
+    m = re.fullmatch(r"([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?", value.strip())
+    if not m:
+        return timedelta()
+    sign, weeks, days, hours, minutes, seconds = m.groups()
+    length = timedelta(weeks=int(weeks or 0), days=int(days or 0), hours=int(hours or 0),
+                       minutes=int(minutes or 0), seconds=int(seconds or 0))
+    return -length if sign == "-" else length
+
+
+def ics_occurrences(event, start, end):
+    """(start, end, all day) of each time a VEVENT happens that overlaps start..end."""
+    first, all_day = ics_time(*event["DTSTART"])
+    if "DTEND" in event:
+        length = ics_time(*event["DTEND"])[0] - first
+    elif "DURATION" in event:
+        length = ics_duration(event["DURATION"][0])
+    else:
+        length = timedelta(days=1) if all_day else timedelta()
+    begins = [first]
+    if "RRULE" in event and "RECURRENCE-ID" not in event:
+        try:
+            from dateutil.rrule import rrulestr
+        except ImportError:
+            rrulestr = None
+        if rrulestr:
+            # Every time here is local and naive, so UNTIL must be too.
+            rule = re.sub(r"UNTIL=(\d{8}T\d{6})Z",
+                          lambda m: "UNTIL=" + ics_time(m.group(1) + "Z", {})[0].strftime("%Y%m%dT%H%M%S"),
+                          event["RRULE"][0], flags=re.I)
+            skipped = {ics_time(v, p)[0] for v, p in event["EXDATE"]}
+            begins = [b for b in rrulestr(rule, dtstart=first).between(start - length, end, inc=True) if b not in skipped]
+    for begin in begins:
+        if begin < end and begin + max(length, timedelta(minutes=1)) > start:
+            yield begin, begin + length, all_day

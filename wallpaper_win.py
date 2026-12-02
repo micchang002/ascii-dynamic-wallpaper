@@ -19,10 +19,16 @@ The chat box in the middle of the primary monitor is two layers, as on Linux: th
 frosted glass, and a see-through window above the desktop icons (but below every other window)
 holds the controls (chat.html). Enter opens the prompt in Claude or ChatGPT in the default browser.
 
+The Dynamic Island (?island=1, from the scene menu) gets what is playing from Windows' media
+controls, the next events from Outlook or an iCal link (--calendar), and a box to type into for
+Ask Claude (ask.html): see Island. Those need a few more packages, which the README lists.
+
 Needs pywebview (py -m pip install pywebview) and the Microsoft Edge WebView2 Runtime, which comes
 with Windows 11 and current Windows 10.
 """
 import argparse
+import asyncio
+import base64
 import ctypes
 import json
 import logging
@@ -39,12 +45,14 @@ import webbrowser
 import winreg
 from collections import namedtuple
 from ctypes import wintypes as w
+from datetime import timedelta
 from urllib.parse import quote, urlencode
 
 from wallpaper_common import (
     CHAT_H, CHAT_W, CLOCK_THEMED, COVERAGE_MS, HERE, MENU_KEYS, NO_CHAT, POLL_MS, RECONCILE_MS,
-    RELOWER_S, SCENES, Layout, Page, Rect, add_options, covered, doors, eyes, install_flags, light_chat,
-    load_settings, nvidia_gpu, page_query, px_per_mm, remembered, save_settings, scenes_for,
+    RELOWER_S, SCENES, Calendar, IcsCalendar, Layout, Page, Rect, add_options, calendar_link, covered, doors,
+    eyes, install_flags, light_chat, load_settings, nvidia_gpu, page_query, px_per_mm, remembered,
+    save_settings, scenes_for,
 )
 
 # WebView2's profile, and the log when there is no console (pythonw).
@@ -105,6 +113,11 @@ class PROCESSOR_TIMES(ctypes.Structure):
                 ("DpcTime", ctypes.c_longlong), ("InterruptTime", ctypes.c_longlong), ("InterruptCount", w.ULONG)]
 
 
+class SYSTEMTIME(ctypes.Structure):
+    _fields_ = [(name, w.WORD) for name in ("wYear", "wMonth", "wDayOfWeek", "wDay", "wHour", "wMinute",
+                                            "wSecond", "wMilliseconds")]
+
+
 class KEYBDINPUT(ctypes.Structure):
     _fields_ = [("wVk", w.WORD), ("wScan", w.WORD), ("dwFlags", w.DWORD), ("time", w.DWORD),
                 ("dwExtraInfo", ctypes.c_size_t)]
@@ -162,6 +175,8 @@ GetMonitorInfo = api(user32, "GetMonitorInfoW", w.BOOL, w.HMONITOR, ctypes.POINT
 EnumDisplayDevices = api(user32, "EnumDisplayDevicesW", w.BOOL, w.LPCWSTR, w.DWORD, ctypes.POINTER(DISPLAY_DEVICEW),
                          w.DWORD)
 GetForegroundWindow = api(user32, "GetForegroundWindow", w.HWND)
+SetForegroundWindow = api(user32, "SetForegroundWindow", w.BOOL, w.HWND)
+AttachThreadInput = api(user32, "AttachThreadInput", w.BOOL, w.DWORD, w.DWORD, w.BOOL)
 GetWindowThreadProcessId = api(user32, "GetWindowThreadProcessId", w.DWORD, w.HWND, ctypes.POINTER(w.DWORD))
 SendInput = api(user32, "SendInput", w.UINT, w.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
 GetDpiForMonitor = api(shcore, "GetDpiForMonitor", ctypes.c_long, w.HMONITOR, ctypes.c_int, ctypes.POINTER(w.UINT),
@@ -187,6 +202,9 @@ OpenProcess = api(kernel32, "OpenProcess", w.HANDLE, w.DWORD, w.BOOL, w.DWORD)
 QueryFullProcessImageName = api(kernel32, "QueryFullProcessImageNameW", w.BOOL, w.HANDLE, w.DWORD, w.LPWSTR,
                                 ctypes.POINTER(w.DWORD))
 GetTickCount64 = api(kernel32, "GetTickCount64", ctypes.c_ulonglong)
+GetCurrentThreadId = api(kernel32, "GetCurrentThreadId", w.DWORD)
+GetDateFormatEx = api(kernel32, "GetDateFormatEx", ctypes.c_int, w.LPCWSTR, w.DWORD, ctypes.POINTER(SYSTEMTIME),
+                      w.LPCWSTR, w.LPWSTR, ctypes.c_int, w.LPCWSTR)
 GlobalMemoryStatusEx = api(kernel32, "GlobalMemoryStatusEx", w.BOOL, ctypes.POINTER(MEMORYSTATUSEX))
 NtQuerySystemInformation = api(ntdll, "NtQuerySystemInformation", ctypes.c_long, ctypes.c_int, ctypes.c_void_p,
                                w.ULONG, ctypes.POINTER(w.ULONG))
@@ -203,6 +221,7 @@ MDT_EFFECTIVE_DPI, MONITORINFOF_PRIMARY = 0, 1
 EDD_GET_DEVICE_INTERFACE_NAME, DISPLAY_DEVICE_ACTIVE = 1, 1
 DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_CLOAKED = 9, 14
 DWM_BB_ENABLE, DWM_BB_BLURREGION = 1, 2
+HWND_TOPMOST, SWP_SHOWWINDOW, DATE_SHORTDATE = -1, 0x40, 1
 VK_LBUTTON, VK_RBUTTON, VK_CONTROL, VK_V, SM_SWAPBUTTON = 0x01, 0x02, 0x11, 0x56, 23
 INPUT_KEYBOARD, KEYEVENTF_KEYUP = 1, 2
 ERROR_ALREADY_EXISTS, WAIT_OBJECT_0, WAIT_ABANDONED = 183, 0, 0x80
@@ -377,9 +396,13 @@ def pointer(desktop):
     at = w.POINT()
     if not GetCursorPos(ctypes.byref(at)):  # the secure desktop (locked, UAC) is showing
         return 0, 0, False, False
-    # The primary button, which a left-handed mouse swaps (GetAsyncKeyState reads the physical one).
-    state = GetAsyncKeyState(VK_RBUTTON if GetSystemMetrics(SM_SWAPBUTTON) else VK_LBUTTON)
-    return at.x, at.y, bool(state & 0x8000), desktop.holds(WindowFromPoint(at))
+    return at.x, at.y, button_down(), desktop.holds(WindowFromPoint(at))
+
+
+def button_down():
+    """Whether the primary mouse button is held (a left-handed mouse swaps them, and
+    GetAsyncKeyState reads the physical one)."""
+    return bool(GetAsyncKeyState(VK_RBUTTON if GetSystemMetrics(SM_SWAPBUTTON) else VK_LBUTTON) & 0x8000)
 
 
 def app_windows(monitors):
@@ -490,6 +513,172 @@ class Stats:
             "load": self._load_average(None if first else total / 100 * len(cores)),
             "uptime": GetTickCount64() / 1000,
         }
+
+
+class Media:
+    """What is playing, for the Dynamic Island (window.wallpaperMedia): Windows' own media
+    controls, the session the volume flyout shows (Spotify, a browser tab, Media Player...). Read
+    every second on a thread of its own; latest is None while nothing is playing, and art is the
+    cover as a data: URL, art_id counting its changes. Needs pywinrt:
+    py -m pip install winrt-Windows.Media.Control winrt-Windows.Storage.Streams"""
+
+    INTERVAL_S = 1.0
+    PLAYING = 4  # GlobalSystemMediaTransportControlsSessionPlaybackStatus.PLAYING
+    MOST_ART = 4 << 20
+
+    def __init__(self):
+        self.latest = self.art = self.manager = self.loop = None
+        self.art_id, self._art_for = 0, None
+        try:
+            import winrt.windows.media.control  # noqa: F401
+        except ImportError:
+            print("The Dynamic Island shows what is playing with pywinrt: py -m pip install "
+                  "winrt-Windows.Media.Control winrt-Windows.Storage.Streams", file=sys.stderr)
+            return
+        self.loop = asyncio.new_event_loop()
+        threading.Thread(target=self.loop.run_forever, daemon=True).start()
+        asyncio.run_coroutine_threadsafe(self._watch(), self.loop)
+
+    async def _watch(self):
+        from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager as Manager
+
+        self.manager = await Manager.request_async()
+        while True:
+            try:
+                self.latest = await self._read()
+            except Exception as e:  # keep the wallpaper running whatever a player does
+                print(f"media: {e}", file=sys.stderr)
+                self.latest = None
+            await asyncio.sleep(self.INTERVAL_S)
+
+    async def _read(self):
+        session = self.manager.get_current_session()
+        if session is None:
+            return None
+        props = await session.try_get_media_properties_async()
+        if not props.title:
+            return None
+        info, timeline = session.get_playback_info(), session.get_timeline_properties()
+        app = session.source_app_user_model_id
+        if (app, props.title, props.artist) != self._art_for:
+            self._art_for = (app, props.title, props.artist)
+            try:
+                self.art = await self._cover(props.thumbnail)
+            except Exception:
+                self.art = None
+            self.art_id += 1
+        duration = (timeline.end_time - timeline.start_time).total_seconds()
+        try:
+            at = timeline.last_updated_time.timestamp()
+        except (OSError, OverflowError, ValueError):  # never updated: 1601
+            at = time.time()
+        controls = info.controls
+        return {
+            "app": app_name(app), "title": props.title, "artist": props.artist or props.album_artist or "",
+            "album": props.album_title or "", "playing": info.playback_status == self.PLAYING,
+            # Players that don't say how long (most browser tabs) give 0.
+            "duration": duration if duration > 0 else None,
+            "position": max(0.0, (timeline.position - timeline.start_time).total_seconds()), "at": at * 1000,
+            "canPrev": bool(controls.is_previous_enabled), "canNext": bool(controls.is_next_enabled),
+            "art": self.art_id if self.art else None,
+        }
+
+    async def _cover(self, reference):
+        if reference is None:
+            return None
+        from winrt.windows.storage.streams import Buffer, InputStreamOptions
+
+        stream = await reference.open_read_async()
+        size = stream.size
+        if not 0 < size <= self.MOST_ART:
+            return None
+        buffer = Buffer(size)
+        await stream.read_async(buffer, size, InputStreamOptions.READ_AHEAD)
+        data = bytes(memoryview(buffer)[:buffer.length])
+        kind = "png" if data[:4] == b"\x89PNG" else "jpeg"
+        return f"data:image/{kind};base64,{base64.b64encode(data).decode()}"
+
+    def command(self, what):
+        """Play or pause ("toggle"), "next" or "prev", in whatever is playing."""
+        if not self.manager:
+            return
+
+        async def run():
+            session = self.manager.get_current_session()
+            if session:
+                await {"toggle": session.try_toggle_play_pause_async, "next": session.try_skip_next_async,
+                       "prev": session.try_skip_previous_async}[what]()
+                self.latest = await self._read()
+
+        asyncio.run_coroutine_threadsafe(run(), self.loop)
+
+
+def app_name(app_id):
+    """A player's name from its app ID ("Spotify.exe", "MSEdge", "Microsoft.ZuneMusic_8wek...!Microsoft.ZuneMusic")."""
+    lower = (app_id or "").lower()
+    for key, name in (("spotify", "Spotify"), ("msedge", "Edge"), ("chrome", "Chrome"), ("firefox", "Firefox"),
+                      ("308046b0af4a39cb", "Firefox"),
+                      ("brave", "Brave"), ("opera", "Opera"), ("vivaldi", "Vivaldi"), ("zunemusic", "Media Player"),
+                      ("zunevideo", "Films & TV"), ("applemusic", "Apple Music"), ("vlc", "VLC")):
+        if key in lower:
+            return name
+    name = (app_id or "").replace("\\", "/").rsplit("/", 1)[-1].split("!")[0].split("_")[0]
+    if name.lower().endswith(".exe"):
+        name = name[:-4]
+    return name.rsplit(".", 1)[-1] or "Media"
+
+
+class Outlook:
+    """Events from classic Outlook's calendar (your Exchange account's too) while Outlook is
+    running, recurring meetings expanded; never starts Outlook itself. The new Outlook has no way
+    in (no COM). Needs pywin32: py -m pip install pywin32"""
+
+    CALENDAR, CANCELLED, DECLINED = 9, (5, 7), 4  # olFolderCalendar, olMeeting(Received And)Canceled, olResponseDeclined
+    MOST = 60
+
+    def __init__(self):
+        try:
+            import pythoncom
+            import win32com.client
+        except ImportError:
+            self.com = None
+        else:
+            self.com = pythoncom, win32com.client
+
+    def __call__(self, start, end):
+        if not self.com:
+            return None
+        pythoncom, client = self.com
+        pythoncom.CoInitialize()  # once per thread; again does nothing
+        try:
+            outlook = client.GetActiveObject("Outlook.Application")
+        except pythoncom.com_error:
+            return None  # not running
+        items = outlook.GetNamespace("MAPI").GetDefaultFolder(self.CALENDAR).Items
+        items.Sort("[Start]")
+        items.IncludeRecurrences = True
+        # Outlook reads the dates the way the user's locale writes them; whole days keep it simple.
+        found = items.Restrict(f"[Start] < '{short_date(end + timedelta(days=1))}' AND [End] >= '{short_date(start)}'")
+        events, item = [], found.GetFirst()
+        while item is not None and len(events) < self.MOST:
+            if item.MeetingStatus not in self.CANCELLED and item.ResponseStatus != self.DECLINED:
+                events.append({
+                    "title": item.Subject or "(no title)", "location": item.Location or "",
+                    "allDay": bool(item.AllDayEvent),
+                    # pywin32 calls every COM date UTC; StartUTC really is.
+                    "start": item.StartUTC.timestamp() * 1000, "end": item.EndUTC.timestamp() * 1000,
+                })
+            item = found.GetNext()
+        return events
+
+
+def short_date(day):
+    """day as the user's locale writes a short date (what Outlook's filters read)."""
+    when = SYSTEMTIME(wYear=day.year, wMonth=day.month, wDay=day.day)
+    text = ctypes.create_unicode_buffer(80)
+    if not GetDateFormatEx(None, DATE_SHORTDATE, ctypes.byref(when), None, text, len(text), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return text.value
 
 
 def copy_text(text):
@@ -673,8 +862,9 @@ class Prompts:
     def __init__(self, ui):
         self.ui = ui
 
-    def receive(self, values, run_js):
-        """Handle what the chat box posts; run_js(script) reaches the box again. False if it isn't that."""
+    def receive(self, values, hint):
+        """Handle what the chat box posts; hint(text, seconds) tells the box how it went (None:
+        all is well). False if it isn't that."""
         if values.get("ai") in self.SITES:
             save_settings({"ai": values["ai"]})
             return True
@@ -686,15 +876,10 @@ class Prompts:
             webbrowser.open(f"https://chatgpt.com/?q={quote(prompt)}")
             return True
         if not copy_text(prompt):
-            run_js('window.wallpaperHint && wallpaperHint("Couldn\'t copy it: the clipboard is busy", 8)')
+            hint("Couldn't copy it: the clipboard is busy", 8)
             return True
         webbrowser.open("https://claude.ai/new")
-
-        def done(ok):
-            hint = 'null' if ok else '"Copied. Paste it into Claude with Ctrl+V", 8'
-            run_js(f"window.wallpaperHint && wallpaperHint({hint})")
-
-        self.paste_when_ready(done)
+        self.paste_when_ready(lambda ok: hint(None, 0) if ok else hint("Copied. Paste it into Claude with Ctrl+V", 8))
         return True
 
     def paste_when_ready(self, on_done):
@@ -779,7 +964,10 @@ class ChatOverlay:
         self.show(self.visible)
 
     def receive(self, values):
-        self.prompts.receive(values, self.run_js)
+        self.prompts.receive(values, self.hint)
+
+    def hint(self, text, seconds=5):
+        self.run_js(hint_script("wallpaperHint", text, seconds))
 
     def run_js(self, script):
         run_page_js(self.form, script)
@@ -821,6 +1009,238 @@ class ChatOverlay:
         """Dark text while the koi pond is milk-white."""
         theme = "light" if self.clock_theme and light_chat(self.current_hour()) else "dark"
         self.run_js(f"document.documentElement.dataset.theme = {json.dumps(theme)}")
+
+
+def hint_script(function, text, seconds=5):
+    """A call to the page's hint function `function` (text None: put the placeholder back)."""
+    return f"window.{function} && {function}({json.dumps(text)}, {seconds})"
+
+
+def bring_forward(hwnd):
+    """Give window hwnd the keyboard, though the desktop (just clicked) has it: Windows lets only
+    the app in front hand the foreground over, so share its input for a moment."""
+    front = GetForegroundWindow()
+    theirs = GetWindowThreadProcessId(front, None) if front else 0
+    mine = GetCurrentThreadId()
+    shared = bool(theirs) and theirs != mine and AttachThreadInput(mine, theirs, True)
+    SetForegroundWindow(hwnd)
+    if shared:
+        AttachThreadInput(mine, theirs, False)
+
+
+class WindowPage:
+    """The page in a --window window, for Island (which reaches pages through run_js)."""
+
+    def __init__(self, window):
+        self.window = window
+
+    def run_js(self, script):
+        if self.window.native:
+            run_page_js(self.window.native, script)
+
+
+class AskPopup:
+    """The Dynamic Island's Ask Claude field, made typeable: the wallpaper behind the icons can't
+    take the keyboard, so a see-through window of its own (ask.html) is laid exactly over the
+    island's field and takes the focus. Enter sends the prompt on (Prompts opens Claude); Esc, a
+    click on the desktop, or another app coming to the front puts it away. Made when first asked
+    for."""
+
+    CHECK_MS = 150
+    # The click that opened it ended on the desktop, which can take the front back: for this long
+    # it is taken again. A click on the desktop only counts after it.
+    SETTLE_S = 1.5
+    DESKTOP = {"Progman", "WorkerW", "SHELLDLL_DefView", "SysListView32"}
+
+    def __init__(self, webview, ui):
+        self.ui = ui
+        self.form = self.hwnd = None
+        self.loaded = self.visible = False
+        self.shown_at = 0.0
+        self.pending = self.on_prompt = self.on_close = None
+        self.window = webview.create_window(
+            "ascii wallpaper ask", html=CLEAR, width=420, height=40, min_size=(20, 20), frameless=True,
+            easy_drag=False, focus=True, hidden=True, shadow=False, resizable=False, on_top=True,
+            background_color="#000000",
+        )
+
+        def attach_when_loaded():
+            if self.window.events.loaded.wait(60):
+                ui.call(self.attach)
+
+        threading.Thread(target=attach_when_loaded, daemon=True).start()
+
+    def attach(self):
+        from System.Drawing import Color, Size
+
+        self.form = self.window.native
+        self.hwnd = hwnd = self.form.Handle.ToInt64()
+        self.form.MinimumSize = Size(1, 1)  # it is as tall as the field (pywebview's least is 100)
+        self.form.webview.DefaultBackgroundColor = Color.Transparent
+        region = CreateRectRgn(0, 0, -1, -1)
+        DwmEnableBlurBehindWindow(hwnd, ctypes.byref(DWM_BLURBEHIND(DWM_BB_ENABLE | DWM_BB_BLURREGION, True, region, False)))
+        DeleteObject(region)
+        ex = GetWindowLongPtr(hwnd, GWL_EXSTYLE)
+        SetWindowLongPtr(hwnd, GWL_EXSTYLE, (ex & ~(WS_EX_APPWINDOW | WS_EX_NOACTIVATE)) | WS_EX_TOOLWINDOW)
+        open_page(self.form, (HERE / "ask.html").as_uri(), self.receive, on_loaded=self.on_loaded)
+        self.ui.every(self.CHECK_MS, self.check)
+
+    def check(self):
+        """Put it away once another app comes to the front. Not on Form.Deactivate: that fires
+        as soon as WebView2 takes the focus, which put it away the moment it was shown."""
+        if not self.visible:
+            return
+        front = GetForegroundWindow()
+        if not front or front == self.hwnd:
+            return
+        if class_name(front) in self.DESKTOP:
+            if time.monotonic() - self.shown_at < self.SETTLE_S:
+                bring_forward(self.hwnd)
+            return  # later, a click on the desktop puts it away (desktop_clicked)
+        self.hide()
+
+    def desktop_clicked(self):
+        if self.visible and time.monotonic() - self.shown_at > self.SETTLE_S / 3:
+            self.hide()
+
+    def on_loaded(self):
+        self.loaded = True
+        pending, self.pending = self.pending, None
+        if pending:
+            self.show(*pending)
+
+    def show(self, rect, scale, theme, on_prompt, on_close):
+        """Over rect (x, y, width, height in screen px) on a monitor at scale, in the island's
+        theme; on_prompt(values) gets what is sent, on_close() runs once it is put away."""
+        self.hide()
+        self.on_prompt, self.on_close = on_prompt, on_close
+        if not self.loaded:
+            self.pending = rect, scale, theme, on_prompt, on_close
+            return
+        self.pending = None
+        pin_scale(self.form.webview, scale)
+        x, y, width, height = rect
+        # Shown the WinForms way: shown with SetWindowPos alone, WebView2 still thinks it is
+        # hidden and draws nothing.
+        self.form.Show()
+        SetWindowPos(self.hwnd, HWND_TOPMOST, x, y, width, height, SWP_SHOWWINDOW)
+        self.visible, self.shown_at = True, time.monotonic()
+        bring_forward(self.hwnd)
+        self.form.Activate()
+        self.form.webview.Focus()
+        run_page_js(self.form, f"window.wallpaperAskOpen && wallpaperAskOpen({json.dumps(theme)})")
+
+    def hide(self):
+        """Put it away (or don't show it once loaded, if it isn't yet)."""
+        was_out = self.visible or self.pending
+        self.pending = None
+        if self.visible:
+            self.visible = False
+            self.form.Hide()
+        on_close, self.on_close = self.on_close, None
+        if was_out and on_close:
+            on_close()
+
+    def receive(self, values):
+        on_prompt = self.on_prompt
+        if isinstance(values.get("chat"), dict):
+            self.hide()
+            if on_prompt:
+                on_prompt(values)
+        elif values.get("close"):
+            self.hide()
+
+
+class Island:
+    """The host's side of the Dynamic Island (core/island.js) on every page that shows it: what
+    is playing (Media), the next events (Calendar: Outlook while it runs, else the --calendar
+    link), and Ask Claude (Prompts, typed into AskPopup). Pages post {islandAction: ...}: "hello"
+    once loaded (it is sent everything again), "media" with do: toggle | next | prev, and "ask"
+    with the field's rect to type over, or with the prompt itself from a page that can take the
+    keyboard (a --window window). pages are the Ponds (or a WindowPage), each with run_js."""
+
+    def __init__(self, ui, pages, prompts, link, make_popup=None):
+        self.ui, self.pages, self.prompts, self.link, self.make_popup = ui, pages, prompts, link, make_popup
+        self.popup = self.media = self.calendar = None
+        self.sent = [{} for _ in pages]
+
+    def start(self):
+        self.ui.every(1000, self.push)
+
+    def push(self):
+        """Send each page what changed since it was last sent (on the GUI thread)."""
+        if not self.media:
+            return  # no page has shown the island yet
+        media, calendar = self.media.latest, self.calendar.latest
+        for page, sent in zip(self.pages, self.sent):
+            self._send(page, sent, "media", f"window.wallpaperMedia && wallpaperMedia({json.dumps(media)})")
+            if media and media["art"] and sent.get("art") != media["art"]:
+                sent["art"] = media["art"]
+                page.run_js(f"window.wallpaperMediaArt && wallpaperMediaArt({media['art']}, {json.dumps(self.media.art)})")
+            if calendar is not None:
+                self._send(page, sent, "calendar", f"window.wallpaperCalendar && wallpaperCalendar({json.dumps(calendar)})")
+
+    @staticmethod
+    def _send(page, sent, key, script):
+        if sent.get(key) != script:
+            sent[key] = script
+            page.run_js(script)
+
+    def receive(self, k, values):
+        """What page k posts for the island; False if it isn't for the island."""
+        action = values.get("islandAction")
+        if action is None:
+            return False
+        if action == "hello":
+            if not self.media:  # the first page with the island: start reading
+                self.media = Media()
+                self.calendar = Calendar([("Outlook", Outlook())] + ([("Calendar", IcsCalendar(self.link))] if self.link else []))
+            self.sent[k] = {}
+            self.push()
+        elif action == "media" and self.media and values.get("do") in ("toggle", "next", "prev"):
+            self.media.command(values["do"])
+        elif action == "ask":
+            hint = lambda text, seconds=5: self.pages[k].run_js(hint_script("wallpaperIslandHint", text, seconds))  # noqa: E731
+            if isinstance(values.get("prompt"), str):
+                self.prompts.receive({"chat": {"ai": "claude", "prompt": values["prompt"]}}, hint)
+            elif self.make_popup and isinstance(values.get("rect"), dict):
+                self.ask(k, values["rect"], values.get("theme"), hint)
+        return True
+
+    def ask(self, k, rect, theme, hint):
+        """Lay the popup over page k's ask field (rect: x, y, w, h in the page's px)."""
+        try:
+            x, y, width, height = (float(rect[key]) for key in ("x", "y", "w", "h"))
+        except (KeyError, TypeError, ValueError):
+            return
+        page = self.pages[k]
+        m, s = page.monitor, page.monitor.scale
+        if not self.popup:
+            self.popup = self.make_popup()
+        started = time.monotonic()
+
+        def show():
+            # Not while the click is still held: letting go on the desktop hands it the front.
+            if button_down() and time.monotonic() - started < 3:
+                return True
+            # Shown first: putting away one that is still out releases the island it was over.
+            self.popup.show(
+                (round(m.x + x * s), round(m.y + y * s), round(width * s), round(height * s)), s,
+                theme if theme in ("light", "dark") else "dark",
+                lambda values: self.prompts.receive(values, hint),
+                lambda: page.run_js("window.wallpaperIslandAsk && wallpaperIslandAsk(false)"),
+            )
+            # Held open while the box is over it (the pointer is on the box now, not the desktop).
+            page.run_js("window.wallpaperIslandAsk && wallpaperIslandAsk(true)")
+            return False
+
+        if show():
+            self.ui.every(30, show)
+
+    def desktop_clicked(self):
+        """A click on the desktop puts the ask popup away (in case it never got the focus to lose)."""
+        if self.popup:
+            self.popup.desktop_clicked()
 
 
 # ------------------------------------------------------------- one at a time, and login
@@ -964,8 +1384,9 @@ def main():
         chat = "off" if args.no_chat else chat
         return f"{(HERE / 'index.html').as_uri()}?{urlencode({**query, **(extra or {}), 'scene': scene, 'chat': chat})}"
 
-    state = {"stopping": False, "restart": None}
+    state = {"stopping": False, "restart": None, "island": None}
     ui = None
+    link = calendar_link(args)
 
     if args.window:
         window = webview.create_window("ascii wallpaper", html=BLANK, width=1280, height=720,
@@ -979,9 +1400,12 @@ def main():
             ui = UI(window.native)
             prompts = Prompts(ui)
             form = window.native
+            island = Island(ui, [WindowPage(window)], prompts, link)
+            hint = lambda text, seconds=5: run_page_js(form, hint_script("wallpaperHint", text, seconds))  # noqa: E731
             ui.call(lambda: open_page(form, page((args.scene or ["koi"])[0], "full"),
-                                      lambda values: prompts.receive(values, lambda s: run_page_js(form, s))))
+                                      lambda values: island.receive(0, values) or prompts.receive(values, hint)))
             ui.call(start_stats)
+            ui.call(island.start)
     else:
         found_monitors = monitors()
         indices = range(len(found_monitors))
@@ -1052,9 +1476,12 @@ def main():
 
         def on_message(k, menu):
             """What pond k's page posts: news of its own (up, link terms, count), an animal leaving
-            through a door, or a menu pick."""
+            through a door, the Dynamic Island's, or a menu pick."""
             def received(values):
-                if not layout.receive(k, values):
+                island = state["island"]
+                if island and island.receive(k, values):
+                    return
+                if not layout.receive(k, values) and "islandAction" not in values:
                     menu(values)
             return received
 
@@ -1084,6 +1511,7 @@ def main():
             prompts = Prompts(ui)
             if overlay:
                 overlay.prompts = prompts
+            island = state["island"] = Island(ui, ponds, prompts, link, make_popup=lambda: AskPopup(webview, ui))
             ui.call(lambda: [pond.attach(desktop) for pond in ponds])
             if overlay:
                 ui.call(lambda: overlay.attach(ui, desktop))
@@ -1092,6 +1520,8 @@ def main():
                 x, y, pressed, over_desktop = pointer(desktop)
                 clicked = pressed and not poll.was_pressed
                 poll.was_pressed = pressed
+                if clicked and over_desktop:
+                    island.desktop_clicked()
                 for pond in ponds:
                     pond.relay(x, y, over_desktop, clicked)
                 if overlay:
@@ -1126,6 +1556,7 @@ def main():
                 ui.every(RECONCILE_MS, layout.reconcile)
                 ui.every(RELOWER_S * 1000, watch)
                 start_stats()
+                island.start()
 
             ui.call(start)
             if stop_event:

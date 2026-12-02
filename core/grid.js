@@ -184,6 +184,15 @@
       if (frosting) this.frost();
     }
 
+    /** For a scene that paints the whole canvas itself, with no cells: fn(ctx, W, H) in CSS px. */
+    paint(fn) {
+      const { ctx, dpr } = this;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      fn(ctx, this.W, this.H);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      if (this.glass) this.frost();
+    }
+
     // ------------------------------------------------------- frosted glass
 
     setGlass(el) {

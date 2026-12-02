@@ -810,7 +810,8 @@ def main():
             """What pond k's page posts: news of its own (up, link terms, count), an animal leaving
             through a door, or a menu pick."""
             def received(values):
-                if not layout.receive(k, values):
+                # The Dynamic Island's media, calendar and Ask Claude are Windows-only so far.
+                if not layout.receive(k, values) and "islandAction" not in values:
                     menu(values)
             return received
 

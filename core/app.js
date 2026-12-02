@@ -10,6 +10,7 @@
  *     paintBackdrop(ctx, W, H),// optional: the background behind the glyphs
  *     step(dt, t),             // optional: advance the simulation
  *     draw(t, dt),             // fill grid.glyph / grid.color for this frame
+ *     paint(ctx, W, H, t, dt), // instead of draw: paint the whole canvas, in CSS px (no glyphs)
  *     pointerMove(x, y, moved),// optional
  *     click(x, y),             // optional
  *     arrive(side, x, y, data),// optional: an animal swims in from the next monitor (below)
@@ -133,6 +134,7 @@
     const scene = factory({ grid, params, intParam, floatParam, pointer, stats, setTheme, pxmm: PXMM, eye: EYE, links });
     window.wallpaperStats = (data) => {
       stats.data = data;
+      if (Wallpaper.island) Wallpaper.island.stats(data);
     };
 
     if (scene.chat === false) document.documentElement.dataset.chat = "off";
@@ -173,6 +175,10 @@
         const n = Math.max(1, Math.ceil(dt / 0.05 - 1e-6));
         for (let k = 0; k < n; k++) scene.step(dt / n, t);
       }
+      if (scene.paint) {
+        grid.paint((g, W, H) => scene.paint(g, W, H, t, dt));
+        return;
+      }
       if (scene.refreshBackdrop && scene.refreshBackdrop()) grid.repaintBackdrop();
       grid.clear();
       scene.draw(t, dt);
@@ -192,6 +198,7 @@
 
     function click(x, y, relayedClick) {
       if (relayedClick && Wallpaper.menu && Wallpaper.menu.click(x, y)) return;
+      if (relayedClick && Wallpaper.island && Wallpaper.island.click(x, y)) return;
       if (scene.click) scene.click(x, y);
     }
 
@@ -203,12 +210,14 @@
       // Clicks on the scene menu are the menu's; one that closes the menu goes no further.
       const menu = document.getElementById("menu");
       if (relayed || (menu && (menu.contains(e.target) || menu.classList.contains("open")))) return;
+      if (Wallpaper.island && Wallpaper.island.contains(e.target)) return;
       click(e.clientX, e.clientY);
     });
 
     window.wallpaperInput = (x, y, active, clicked) => {
       relayed = true;
       if (Wallpaper.menu) Wallpaper.menu.hover(active ? x : null, y);
+      if (Wallpaper.island) Wallpaper.island.hover(active ? x : null, y);
       if (!active) {
         pointer.active = false;
         return;

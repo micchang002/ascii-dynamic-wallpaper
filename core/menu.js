@@ -23,6 +23,7 @@
     { name: "microduck", label: "Microducks" },
     { name: "delta", label: "DRIC robotics lab" },
     { name: "plants", label: "Staghorn fern" },
+    { name: "abstract", label: "macOS", options: { style: ["silk", "ridges"] } },
   ];
 
   const params = new URLSearchParams(location.search);
@@ -31,7 +32,7 @@
 
   const root = document.createElement("div");
   root.id = "menu";
-  root.innerHTML = `<div class="panel" role="menu"></div><button type="button" class="toggle" aria-haspopup="true" aria-expanded="false"></button>`;
+  root.innerHTML = `<div class="panel glass" role="menu"></div><button type="button" class="toggle glass" aria-haspopup="true" aria-expanded="false"></button>`;
   const panel = root.querySelector(".panel");
   const toggle = root.querySelector(".toggle");
   const here = SCENES.find((s) => s.name === current);
@@ -73,6 +74,20 @@
       panel.appendChild(chips);
     }
   }
+
+  // Switches that hold for every scene.
+  const rule = document.createElement("div");
+  rule.className = "rule";
+  panel.appendChild(rule);
+  const islandOn = params.get("island") === "1";
+  const island = document.createElement("button");
+  island.type = "button";
+  island.className = "scene setting" + (islandOn ? " on" : "");
+  island.setAttribute("role", "menuitemcheckbox");
+  island.setAttribute("aria-checked", String(islandOn));
+  island.innerHTML = `<span class="mark">${islandOn ? "●" : "○"}</span>Dynamic Island<span class="name">${islandOn ? "on" : "off"}</span>`;
+  island.addEventListener("click", () => go({ island: islandOn ? "0" : "1" }));
+  panel.appendChild(island);
 
   let open = false;
   function setOpen(value) {
