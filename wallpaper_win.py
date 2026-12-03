@@ -386,7 +386,9 @@ class Desktop:
         SetWindowPos(hwnd, self.icons if self.raised else None, monitor.x - origin.x, monitor.y - origin.y,
                      monitor.width, monitor.height, flags)
         if self.raised:
-            SetWindowPos(self.layer, hwnd, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+            # The layer (Explorer's still wallpaper, across every monitor) goes under all of them:
+            # put just under this one, it would hide the monitors attached before.
+            SetWindowPos(self.layer, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
 
     def holds(self, hwnd):
         """Whether hwnd (from WindowFromPoint) is part of the desktop: icons or wallpaper."""
